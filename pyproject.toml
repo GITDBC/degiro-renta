@@ -28,7 +28,7 @@ module-root = ""
 [dependency-groups]
 docs = [
     "mike",
-    "zensical==0.1.3",
+    "zensical==0.1.4",
 ]
 pipeline = [
     "complexipy==9.0.0",
