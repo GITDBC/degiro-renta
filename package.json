@@ -4,7 +4,7 @@
   "private": true,
   "description": "Formateo con Prettier de los ficheros no-Python del proyecto (Markdown, JSON, YAML). El código Python se formatea con Ruff.",
   "devDependencies": {
-    "prettier": "3.10.1"
+    "prettier": "3.10.3"
   },
   "scripts": {
     "format": "prettier --write .",
