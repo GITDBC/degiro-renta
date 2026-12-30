@@ -1,21 +1,12 @@
 """
-Monetary constants and rounding helpers shared by every fiscal figure.
-
-Attributes:
-    EUR: Currency every fiscal figure of the report is expressed in.
-    ZERO: Zero amount, the start value of every sum of money.
-    CENT: One cent, the precision amounts are rounded to.
+Rounding helpers shared by every fiscal figure.
 """
 
 # Standard libraries
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Final
 
-EUR: Final[str] = "EUR"
-
-ZERO: Final[Decimal] = Decimal(0)
-
-CENT: Final[Decimal] = Decimal("0.01")
+# Own modules
+from degiro_renta.constants.money import CENT
 
 
 def to_cents(value: Decimal) -> Decimal:
@@ -29,7 +20,7 @@ def to_cents(value: Decimal) -> Decimal:
         The amount with two decimals.
     """
 
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+    return value.quantize(exp=CENT, rounding=ROUND_HALF_UP)
 
 
 def percentage_of(part: Decimal, whole: Decimal) -> Decimal | None:
@@ -48,4 +39,4 @@ def percentage_of(part: Decimal, whole: Decimal) -> Decimal | None:
     if whole == 0:
         return None
 
-    return to_cents(part / whole * 100)
+    return to_cents(value=part / whole * 100)

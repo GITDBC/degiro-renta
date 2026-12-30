@@ -2,13 +2,6 @@
 Two-month rule, which defers the loss of a transmission when
 homogeneous securities are acquired in the two months before or after
 it, and imputes that loss once the units are transmitted for good.
-
-Attributes:
-    WINDOW_MONTHS: Months before and after a transmission in which
-        acquiring homogeneous listed securities defers the loss (art.
-        33.5.f LIRPF), and the same window for financial assets (art.
-        25.2.b LIRPF). Everything a Degiro statement holds is admitted
-        to trading.
 """
 
 # Standard libraries
@@ -18,10 +11,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Final
 
 # Own modules
-from degiro_renta.domain.money import ZERO, to_cents
+from degiro_renta.constants.fiscal import WINDOW_MONTHS
+from degiro_renta.constants.money import ZERO
+from degiro_renta.domain.money import to_cents
 from degiro_renta.domain.operations import Operation, OperationType, Sale
 from degiro_renta.domain.wash_sale import (
     UncoveredWindow,
@@ -30,8 +24,6 @@ from degiro_renta.domain.wash_sale import (
     WashSaleRelease,
     WashSaleResult,
 )
-
-WINDOW_MONTHS: Final[int] = 2
 
 
 @dataclass(kw_only=True)
@@ -97,13 +89,22 @@ class _OpenDeferral:
         lines: Units still pending with the loss of each, in acquisition
             order, oldest first.
         amount: Deferred loss still pending, negative.
-        units: Units still pending.
     """
 
     deferral: WashSaleDeferral
     lines: list[_PendingLine]
     amount: Decimal
-    units: int
+
+    @property
+    def units(self) -> int:
+        """
+        Count the units still pending.
+
+        Returns:
+            Units of every pending line.
+        """
+
+        return sum(line.units for line in self.lines)
 
 
 def add_months(day: date, months: int) -> date:
@@ -123,9 +124,9 @@ def add_months(day: date, months: int) -> date:
     total = day.month - 1 + months
     year = day.year + total // 12
     month = total % 12 + 1
-    last_day = calendar.monthrange(year, month)[1]
+    last_day = calendar.monthrange(year=year, month=month)[1]
 
-    return date(year, month, min(day.day, last_day))
+    return date(year=year, month=month, day=min(day.day, last_day))
 
 
 def build_isin_ledgers(operations: Sequence[Operation]) -> dict[str, _IsinLedger]:
@@ -151,6 +152,177 @@ def build_isin_ledgers(operations: Sequence[Operation]) -> dict[str, _IsinLedger
             ledger.sells[operation.date] += operation.quantity
 
     return ledgers
+
+
+def detect_wash_sales(
+    sales: list[Sale], operations: Sequence[Operation], as_of: date = date.max
+) -> WashSaleResult:
+    """
+    Apply the two-month rule to the whole statement.
+
+    Every transmission, in order, counts its repurchases. The units it
+    does not repurchase are transmitted for good and impute, one for
+    one, the oldest losses still deferred; its own loss is deferred in
+    as many units as it repurchased (arts. 33.5.f and 25.2.b LIRPF, DGT
+    V0913-08 and the consultations that follow it). The loss imputed
+    falls in the exercise of the definitive transmission.
+
+    Args:
+        sales: Sales matched by FIFO, in chronological order.
+        operations: Normalized operations of the statement, oldest
+            first.
+        as_of: Closing date of the pending losses, for the units held.
+            By default, after every operation of the statement.
+
+    Returns:
+        Deferrals, releases and the losses still pending at the end.
+    """
+
+    ledgers = build_isin_ledgers(operations=operations)
+    opened: dict[str, list[_OpenDeferral]] = defaultdict(list)
+    deferrals: list[WashSaleDeferral] = []
+    releases: list[WashSaleRelease] = []
+
+    for sale in sales:
+        ledger = ledgers[sale.isin]
+
+        for match in sale.matches:
+            ledger.consumed[match.acquisition_date] += match.quantity
+
+        repurchased = _repurchased_units(sale=sale, ledger=ledger)
+
+        for day, units in repurchased.items():
+            ledger.used[day] += units
+
+        releases.extend(
+            _release_deferred_losses(
+                sale=sale,
+                opened=opened[sale.isin],
+                definitive_units=sale.quantity - sum(repurchased.values()),
+            )
+        )
+
+        item = _open_deferral(sale=sale, repurchased=repurchased)
+
+        if item is not None:
+            deferrals.append(item.deferral)
+            opened[sale.isin].append(item)
+
+    return WashSaleResult(
+        deferrals=tuple(deferrals),
+        releases=tuple(releases),
+        pending=_pending_by_isin(opened=opened, ledgers=ledgers, as_of=as_of),
+    )
+
+
+def pending_deferrals_at(
+    sales: Sequence[Sale], operations: Sequence[Operation], year: int
+) -> tuple[WashSalePending, ...]:
+    """
+    Collect the deferred losses still pending at the end of an
+    exercise.
+
+    The rule is run over the sales up to the end of that exercise. The
+    purchases of the following two months still count, because the
+    ledger holds every operation of the statement.
+
+    Args:
+        sales: Sales matched by FIFO, in chronological order.
+        operations: Normalized operations of the statement, oldest
+            first.
+        year: Exercise whose closing position is wanted.
+
+    Returns:
+        One pending entry per ISIN with a loss still deferred.
+    """
+
+    up_to = [sale for sale in sales if sale.date.year <= year]
+
+    return detect_wash_sales(
+        sales=up_to, operations=operations, as_of=date(year=year, month=12, day=31)
+    ).pending
+
+
+def uncovered_windows(
+    sales: list[Sale],
+    deferrals: tuple[WashSaleDeferral, ...],
+    last_date: date | None,
+) -> tuple[UncoveredWindow, ...]:
+    """
+    Find the transmissions in loss whose window ends after the
+    statement does.
+
+    Only the window after the transmission can outlast the statement.
+    The one before it is always inside, since FIFO needs every earlier
+    purchase anyway. Only the part of the loss still imputed counts,
+    because a part already deferred cannot be deferred again.
+
+    Args:
+        sales: Sales to check, in chronological order.
+        deferrals: Losses the rule already deferred.
+        last_date: Date of the most recent row of the statement.
+
+    Returns:
+        One entry per sale with a loss still imputed whose window ends
+        after ``last_date``. Empty when the statement has no date.
+    """
+
+    if last_date is None:
+        return ()
+
+    deferred: dict[tuple[date, str], Decimal] = defaultdict(Decimal)
+
+    for deferral in deferrals:
+        deferred[(deferral.transfer_date, deferral.isin)] += deferral.deferred_eur
+
+    uncovered: list[UncoveredWindow] = []
+
+    for sale in sales:
+        lines_in_loss = (m.gain_loss for m in sale.matches if m.gain_loss < 0)
+        loss = sum(lines_in_loss, start=ZERO) - deferred[(sale.date, sale.isin)]
+        window_end = add_months(day=sale.date, months=WINDOW_MONTHS)
+
+        if loss < 0 and window_end > last_date:
+            uncovered.append(
+                UncoveredWindow(
+                    transfer_date=sale.date,
+                    isin=sale.isin,
+                    loss_eur=loss,
+                    window_end=window_end,
+                )
+            )
+
+    return tuple(uncovered)
+
+
+def wash_sale_adjustments(
+    result: WashSaleResult,
+) -> tuple[tuple[date, str, Decimal], ...]:
+    """
+    Turn the rule's outcome into dated corrections of the result.
+
+    A deferral removes its loss from the year of the transmission, so it
+    adds the amount back. A release imputes the loss in the year of the
+    definitive transmission. The ISIN tells which block of the savings
+    base the correction belongs to.
+
+    Args:
+        result: Outcome of ``detect_wash_sales``.
+
+    Returns:
+        Triples of date, ISIN and signed correction in EUR.
+    """
+
+    return (
+        *(
+            (deferral.transfer_date, deferral.isin, -deferral.deferred_eur)
+            for deferral in result.deferrals
+        ),
+        *(
+            (release.release_date, release.isin, release.released_eur)
+            for release in result.releases
+        ),
+    )
 
 
 def _repurchased_units(sale: Sale, ledger: _IsinLedger) -> dict[date, int]:
@@ -184,16 +356,16 @@ def _repurchased_units(sale: Sale, ledger: _IsinLedger) -> dict[date, int]:
         the transmission is definitive.
     """
 
-    start = add_months(sale.date, -WINDOW_MONTHS)
-    end = add_months(sale.date, WINDOW_MONTHS)
+    start = add_months(day=sale.date, months=-WINDOW_MONTHS)
+    end = add_months(day=sale.date, months=WINDOW_MONTHS)
 
     before = sorted(day for day in ledger.buys if start <= day <= sale.date)
     after = sorted(day for day in ledger.buys if sale.date < day <= end)
 
-    if len(before) == 1 and ledger.units_held_at(start - timedelta(days=1)) == 0:
+    if len(before) == 1 and ledger.units_held_at(day=start - timedelta(days=1)) == 0:
         before = []
 
-    held_after = ledger.units_held_at(sale.date)
+    held_after = ledger.units_held_at(day=sale.date)
     budget = sale.quantity
     counted: dict[date, int] = {}
 
@@ -217,100 +389,6 @@ def _repurchased_units(sale: Sale, ledger: _IsinLedger) -> dict[date, int]:
             budget -= take
 
     return counted
-
-
-def _open_deferral(sale: Sale, repurchased: dict[date, int]) -> _OpenDeferral | None:
-    """
-    Defer the loss of as many sold units in loss as were repurchased.
-
-    The sale transmits the units acquired first (art. 37.2 LIRPF), and
-    the loss that can be imputed is the one of those units, so the
-    repurchased units take the loss of the units acquired last (DGT
-    V0913-08: «la pérdida patrimonial que puede imputarse es la
-    atribuible a las acciones adquiridas en primer lugar»; V1117-21). A
-    line in gain of the same sale is never deferred.
-
-    Args:
-        sale: Transmission with repurchases.
-        repurchased: Repurchased units per purchase date.
-
-    Returns:
-        The open deferral, or ``None`` when the sale has no loss.
-    """
-
-    budget = sum(repurchased.values())
-    deferred_units = 0
-    deferred = ZERO
-    lines: list[_PendingLine] = []
-
-    for match in reversed(sale.matches):
-        if match.gain_loss >= 0 or budget == 0:
-            continue
-
-        take = min(match.quantity, budget)
-        unit_loss = match.gain_loss / match.quantity
-        deferred += unit_loss * take
-        deferred_units += take
-        budget -= take
-        lines.insert(0, _PendingLine(units=take, unit_loss=unit_loss))
-
-    if deferred_units == 0:
-        return None
-
-    amount = to_cents(deferred)
-
-    return _OpenDeferral(
-        deferral=WashSaleDeferral(
-            transfer_date=sale.date,
-            isin=sale.isin,
-            sold_units=sale.quantity,
-            repurchased_units=deferred_units,
-            deferred_eur=amount,
-            repurchase_dates=tuple(sorted(repurchased)),
-        ),
-        lines=lines,
-        amount=amount,
-        units=deferred_units,
-    )
-
-
-def _release_units(item: _OpenDeferral, units: int) -> Decimal:
-    """
-    Take units out of a deferral, oldest first, and price their loss.
-
-    Args:
-        item: Open deferral to take from.
-        units: Units to take, not above the ones pending.
-
-    Returns:
-        The loss of those units, negative. The last units of a deferral
-        take whatever amount is left, so rounding never leaves a cent
-        pending.
-    """
-
-    if units == item.units:
-        released = item.amount
-        item.lines.clear()
-    else:
-        loss = ZERO
-        remaining = units
-
-        while remaining > 0:
-            line = item.lines[0]
-            take = min(line.units, remaining)
-            loss += line.unit_loss * take
-            remaining -= take
-            line.units -= take
-
-            if line.units == 0:
-                item.lines.pop(0)
-
-        released = to_cents(loss)
-
-    item.amount -= released
-    item.units -= units
-
-    return released
 
 
 def _release_deferred_losses(
@@ -352,7 +430,7 @@ def _release_deferred_losses(
                 transfer_date=item.deferral.transfer_date,
                 isin=sale.isin,
                 units=taken,
-                released_eur=_release_units(item, taken),
+                released_eur=_release_units(item=item, units=taken),
             )
         )
         remaining -= taken
@@ -360,62 +438,57 @@ def _release_deferred_losses(
     return releases
 
 
-def detect_wash_sales(
-    sales: list[Sale], operations: Sequence[Operation], as_of: date = date.max
-) -> WashSaleResult:
+def _open_deferral(sale: Sale, repurchased: dict[date, int]) -> _OpenDeferral | None:
     """
-    Apply the two-month rule to the whole statement.
+    Defer the loss of as many sold units in loss as were repurchased.
 
-    Every transmission, in order, counts its repurchases. The units it
-    does not repurchase are transmitted for good and impute, one for
-    one, the oldest losses still deferred; its own loss is deferred in
-    as many units as it repurchased (arts. 33.5.f and 25.2.b LIRPF, DGT
-    V0913-08 and the consultations that follow it). The loss imputed
-    falls in the exercise of the definitive transmission.
+    The sale transmits the units acquired first (art. 37.2 LIRPF), and
+    the loss that can be imputed is the one of those units, so the
+    repurchased units take the loss of the units acquired last (DGT
+    V0913-08: «la pérdida patrimonial que puede imputarse es la
+    atribuible a las acciones adquiridas en primer lugar»; V1117-21). A
+    line in gain of the same sale is never deferred.
 
     Args:
-        sales: Sales matched by FIFO, in chronological order.
-        operations: Normalized operations of the statement, oldest
-            first.
-        as_of: Closing date of the pending losses, for the units held.
-            By default, after every operation of the statement.
+        sale: Transmission with repurchases.
+        repurchased: Repurchased units per purchase date.
 
     Returns:
-        Deferrals, releases and the losses still pending at the end.
+        The open deferral, or ``None`` when the sale has no loss.
     """
 
-    ledgers = build_isin_ledgers(operations)
-    opened: dict[str, list[_OpenDeferral]] = defaultdict(list)
-    deferrals: list[WashSaleDeferral] = []
-    releases: list[WashSaleRelease] = []
+    budget = sum(repurchased.values())
+    deferred_units = 0
+    deferred = ZERO
+    lines: list[_PendingLine] = []
 
-    for sale in sales:
-        ledger = ledgers[sale.isin]
+    for match in reversed(sale.matches):
+        if match.gain_loss >= 0 or budget == 0:
+            continue
 
-        for match in sale.matches:
-            ledger.consumed[match.acquisition_date] += match.quantity
+        take = min(match.quantity, budget)
+        unit_loss = match.gain_loss / match.quantity
+        deferred += unit_loss * take
+        deferred_units += take
+        budget -= take
+        lines.insert(0, _PendingLine(units=take, unit_loss=unit_loss))
 
-        repurchased = _repurchased_units(sale, ledger)
+    if deferred_units == 0:
+        return None
 
-        for day, units in repurchased.items():
-            ledger.used[day] += units
+    amount = to_cents(value=deferred)
 
-        releases.extend(
-            _release_deferred_losses(
-                sale, opened[sale.isin], sale.quantity - sum(repurchased.values())
-            )
-        )
-
-        item = _open_deferral(sale, repurchased) if repurchased else None
-
-        if item is not None:
-            deferrals.append(item.deferral)
-            opened[sale.isin].append(item)
-
-    return WashSaleResult(
-        deferrals=tuple(deferrals),
-        releases=tuple(releases),
-        pending=_pending_by_isin(opened, ledgers, as_of),
+    return _OpenDeferral(
+        deferral=WashSaleDeferral(
+            transfer_date=sale.date,
+            isin=sale.isin,
+            sold_units=sale.quantity,
+            repurchased_units=deferred_units,
+            deferred_eur=amount,
+            repurchase_dates=tuple(sorted(repurchased)),
+        ),
+        lines=lines,
+        amount=amount,
     )
 
 
@@ -440,7 +513,7 @@ def _pending_by_isin(
     pending: list[WashSalePending] = []
 
     for isin in sorted(opened):
-        amount = sum((item.amount for item in opened[isin]), ZERO)
+        amount = sum((item.amount for item in opened[isin]), start=ZERO)
         units = sum(item.units for item in opened[isin])
 
         if amount != 0:
@@ -449,117 +522,46 @@ def _pending_by_isin(
                     isin=isin,
                     units=units,
                     deferred_eur=amount,
-                    units_held=ledgers[isin].units_held_at(as_of),
+                    units_held=ledgers[isin].units_held_at(day=as_of),
                 )
             )
 
     return tuple(pending)
 
 
-def pending_deferrals_at(
-    sales: Sequence[Sale], operations: Sequence[Operation], year: int
-) -> tuple[WashSalePending, ...]:
+def _release_units(item: _OpenDeferral, units: int) -> Decimal:
     """
-    Collect the deferred losses still pending at the end of an
-    exercise.
-
-    The rule is run over the sales up to the end of that exercise. The
-    purchases of the following two months still count, because the
-    ledger holds every operation of the statement.
+    Take units out of a deferral, oldest first, and price their loss.
 
     Args:
-        sales: Sales matched by FIFO, in chronological order.
-        operations: Normalized operations of the statement, oldest
-            first.
-        year: Exercise whose closing position is wanted.
+        item: Open deferral to take from.
+        units: Units to take, not above the ones pending.
 
     Returns:
-        One pending entry per ISIN with a loss still deferred.
+        The loss of those units, negative. The last units of a deferral
+        take whatever amount is left, so rounding never leaves a cent
+        pending.
     """
 
-    up_to = [sale for sale in sales if sale.date.year <= year]
+    if units == item.units:
+        released = item.amount
+        item.lines.clear()
+    else:
+        loss = ZERO
+        remaining = units
 
-    return detect_wash_sales(up_to, operations, date(year, 12, 31)).pending
+        while remaining > 0:
+            line = item.lines[0]
+            take = min(line.units, remaining)
+            loss += line.unit_loss * take
+            remaining -= take
+            line.units -= take
 
+            if line.units == 0:
+                item.lines.pop(0)
 
-def uncovered_windows(
-    sales: list[Sale],
-    deferrals: tuple[WashSaleDeferral, ...],
-    last_date: date | None,
-) -> tuple[UncoveredWindow, ...]:
-    """
-    Find the transmissions in loss whose window ends after the
-    statement does.
+        released = to_cents(value=loss)
 
-    Only the window after the transmission can outlast the statement.
-    The one before it is always inside, since FIFO needs every earlier
-    purchase anyway. Only the part of the loss still imputed counts,
-    because a part already deferred cannot be deferred again.
+    item.amount -= released
 
-    Args:
-        sales: Sales to check, in chronological order.
-        deferrals: Losses the rule already deferred.
-        last_date: Date of the most recent row of the statement.
-
-    Returns:
-        One entry per sale with a loss still imputed whose window ends
-        after ``last_date``. Empty when the statement has no date.
-    """
-
-    if last_date is None:
-        return ()
-
-    deferred: dict[tuple[date, str], Decimal] = defaultdict(Decimal)
-
-    for deferral in deferrals:
-        deferred[(deferral.transfer_date, deferral.isin)] += deferral.deferred_eur
-
-    uncovered: list[UncoveredWindow] = []
-
-    for sale in sales:
-        lines_in_loss = (m.gain_loss for m in sale.matches if m.gain_loss < 0)
-        loss = sum(lines_in_loss, ZERO) - deferred[(sale.date, sale.isin)]
-        window_end = add_months(sale.date, WINDOW_MONTHS)
-
-        if loss < 0 and window_end > last_date:
-            uncovered.append(
-                UncoveredWindow(
-                    transfer_date=sale.date,
-                    isin=sale.isin,
-                    loss_eur=loss,
-                    window_end=window_end,
-                )
-            )
-
-    return tuple(uncovered)
-
-
-def wash_sale_adjustments(
-    result: WashSaleResult,
-) -> tuple[tuple[date, str, Decimal], ...]:
-    """
-    Turn the rule's outcome into dated corrections of the result.
-
-    A deferral removes its loss from the year of the transmission, so it
-    adds the amount back. A release imputes the loss in the year of the
-    definitive transmission. The ISIN tells which block of the savings
-    base the correction belongs to.
-
-    Args:
-        result: Outcome of ``detect_wash_sales``.
-
-    Returns:
-        Triples of date, ISIN and signed correction in EUR.
-    """
-
-    corrections: list[tuple[date, str, Decimal]] = [
-        (deferral.transfer_date, deferral.isin, -deferral.deferred_eur)
-        for deferral in result.deferrals
-    ]
-
-    corrections.extend(
-        (release.release_date, release.isin, release.released_eur)
-        for release in result.releases
-    )
-
-    return tuple(corrections)
+    return released

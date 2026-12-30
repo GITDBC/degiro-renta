@@ -7,9 +7,9 @@ and for the double-taxation deduction.
 from rich.console import Console
 
 # Own modules
+from degiro_renta.constants.tax_return import BOX_MODEL_NOTE
 from degiro_renta.domain.report import ReportData
 from degiro_renta.reporting.helpers import (
-    BOX_MODEL_NOTE,
     boxes_table,
     format_decimal,
     new_table,
@@ -33,24 +33,24 @@ def render_loss_carryforward(console: Console, data: ReportData) -> None:
         return
 
     print_section(
-        console,
-        "Saldos negativos pendientes de compensar (art. 49 LIRPF)",
-        "Primero con su propio bloque y después con el otro, hasta el 25 %, "
+        console=console,
+        title="Saldos negativos pendientes de compensar (art. 49 LIRPF)",
+        caption="Primero con su propio bloque y después con el otro, hasta el 25 %, "
         "en los ejercicios siguientes hasta el plazo indicado",
     )
 
     table = new_table()
-    table.add_column("Generado en")
-    table.add_column("Tipo")
-    table.add_column("Pendiente", justify="right")
-    table.add_column("Compensable hasta")
+    table.add_column(header="Generado en")
+    table.add_column(header="Tipo")
+    table.add_column(header="Pendiente", justify="right")
+    table.add_column(header="Compensable hasta")
 
     for entry in data.loss_carryforward:
         table.add_row(
-            str(entry.origin_year),
+            str(object=entry.origin_year),
             entry.kind.value,
-            format_decimal(entry.amount_eur),
-            str(entry.expires_after),
+            format_decimal(value=entry.amount_eur),
+            str(object=entry.expires_after),
         )
 
     console.print(table)
@@ -82,18 +82,20 @@ def render_foreign_credit(console: Console, data: ReportData) -> None:
         return
 
     print_section(
-        console,
-        "Deducción por doble imposición internacional (art. 80 LIRPF)",
-        "Menor entre la retención extranjera admisible y el límite de la "
+        console=console,
+        title="Deducción por doble imposición internacional (art. 80 LIRPF)",
+        caption="Menor entre la retención extranjera admisible y el límite de la "
         "cuota por la proporción de rentas extranjeras",
     )
-    console.print(f"Deducción aplicada: -{format_decimal(data.foreign_deduction)} EUR")
+    console.print(
+        f"Deducción aplicada: -{format_decimal(value=data.foreign_deduction)} EUR"
+    )
 
     if data.foreign_deduction > 0:
         console.print(f"[dim]{BOX_MODEL_NOTE}[/dim]")
         console.print(
             boxes_table(
-                [
+                rows=[
                     (
                         "0588",
                         "Deducción por doble imposición internacional, por razón "
@@ -107,14 +109,14 @@ def render_foreign_credit(console: Console, data: ReportData) -> None:
     if data.foreign_excess > 0:
         console.print(
             f"[yellow]Retención por encima del tope del convenio: "
-            f"{format_decimal(data.foreign_excess)} EUR. Reclámala al país de "
+            f"{format_decimal(value=data.foreign_excess)} EUR. Reclámala al país de "
             f"origen.[/yellow]"
         )
 
     if data.foreign_unused_limit > 0:
         console.print(
             f"[yellow]Retención admisible no deducible por el límite de la "
-            f"cuota: {format_decimal(data.foreign_unused_limit)} EUR.[/yellow]"
+            f"cuota: {format_decimal(value=data.foreign_unused_limit)} EUR.[/yellow]"
         )
 
     if data.unverified_treaty_countries:

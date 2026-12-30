@@ -2,16 +2,6 @@
 Building blocks shared by every section of the report: the notes
 shown under the title, the number and date formats, and the Rich
 tables, headings and bullets the sections are printed with.
-
-Attributes:
-    BULLET_INDENT: Spaces the bullets are indented by.
-    BOX_MODEL_YEAR: Exercise of the model 100 whose box numbers the
-        report shows, approved by the Orden HAC/277/2026, of 25 March
-        (BOE-A-2026-7041), the last model published.
-    BOX_MODEL_SOURCE: Model the box numbers of the report come from,
-        with the order that approves it.
-    BOX_MODEL_NOTE: Note that names the model the box numbers of the
-        report come from.
 """
 
 # Standard libraries
@@ -19,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Final
+from typing import Protocol
 
 # 3pps
 from rich import box
@@ -30,15 +20,9 @@ from rich.table import Table
 from rich.text import Text
 
 # Own modules
+from degiro_renta.constants.report import BULLET_INDENT
 from degiro_renta.domain.money import to_cents
-
-BULLET_INDENT: Final[int] = 2
-
-BOX_MODEL_YEAR: Final[int] = 2025
-
-BOX_MODEL_SOURCE: Final[str] = f"modelo 100 de {BOX_MODEL_YEAR} (Orden HAC/277/2026)"
-
-BOX_MODEL_NOTE: Final[str] = f"Casillas del {BOX_MODEL_SOURCE}."
+from degiro_renta.domain.report import ReportData
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,6 +44,41 @@ class Notice:
     severe: bool = False
 
 
+class NoticeBuilder(Protocol):
+    """
+    Function that builds the notes the report raises itself.
+    """
+
+    def __call__(self, data: ReportData) -> list[Notice]:
+        """
+        Build the notes of one exercise.
+
+        Args:
+            data: Report data of the exercise.
+
+        Returns:
+            The notes, empty when there is nothing to note.
+        """
+
+
+class Renderer(Protocol):
+    """
+    Function that prints one section of the report.
+    """
+
+    def __call__(self, console: Console, data: ReportData) -> None:
+        """
+        Print the section of one exercise.
+
+        Args:
+            console: Rich console the report is printed to.
+            data: Report data of the exercise.
+
+        Returns:
+            None.
+        """
+
+
 def format_decimal(value: Decimal) -> str:
     """
     Format an amount to two decimals, no thousands separator.
@@ -74,7 +93,7 @@ def format_decimal(value: Decimal) -> str:
         The value as text with two decimals, rounded half up.
     """
 
-    return str(to_cents(value))
+    return str(object=to_cents(value=value))
 
 
 def format_date(value: date) -> str:
@@ -88,7 +107,7 @@ def format_date(value: date) -> str:
         The date as ``dd-mm-yyyy``.
     """
 
-    return value.strftime("%d-%m-%Y")
+    return value.strftime(format="%d-%m-%Y")
 
 
 def signed_amount(value: Decimal, *, bold: bool = False, suffix: str = "") -> Text:
@@ -111,7 +130,8 @@ def signed_amount(value: Decimal, *, bold: bool = False, suffix: str = "") -> Te
     color = "green" if value >= 0 else "red"
 
     return Text(
-        f"{format_decimal(value)}{suffix}", style=f"bold {color}" if bold else color
+        text=f"{format_decimal(value=value)}{suffix}",
+        style=f"bold {color}" if bold else color,
     )
 
 
@@ -128,7 +148,7 @@ def bold_text(text: str, style: str = "bold") -> Text:
         The styled text.
     """
 
-    return Text(text, style=style)
+    return Text(text=text, style=style)
 
 
 def new_table() -> Table:
@@ -161,7 +181,7 @@ def print_section(console: Console, title: str, caption: str | None = None) -> N
     """
 
     console.print()
-    console.print(Rule(f"[bold]{title}[/bold]"))
+    console.print(Rule(title=f"[bold]{title}[/bold]"))
 
     if caption is not None:
         console.print(f"[dim]{caption}[/dim]")
@@ -186,16 +206,16 @@ def bullet_grid(items: Sequence[tuple[str, str | None]]) -> Padding:
     grid.add_column(no_wrap=True)
     grid.add_column()
 
-    for index, (text, style) in enumerate(items):
+    for index, (text, style) in enumerate(iterable=items):
         if index:
             grid.add_row("", "")
 
         grid.add_row(
-            Text("•", style=style or ""),
+            Text(text="•", style=style or ""),
             f"[{style}]{text}[/{style}]" if style else text,
         )
 
-    return Padding(grid, (0, 0, 0, BULLET_INDENT))
+    return Padding(renderable=grid, pad=(0, 0, 0, BULLET_INDENT))
 
 
 def print_bullet(console: Console, text: str, *, style: str | None = None) -> None:
@@ -211,7 +231,7 @@ def print_bullet(console: Console, text: str, *, style: str | None = None) -> No
         None.
     """
 
-    console.print(bullet_grid([(text, style)]))
+    console.print(bullet_grid(items=[(text, style)]))
 
 
 def boxes_table(rows: Sequence[tuple[str, str, Decimal]]) -> Table:
@@ -227,11 +247,11 @@ def boxes_table(rows: Sequence[tuple[str, str, Decimal]]) -> Table:
     """
 
     table = new_table()
-    table.add_column("Casilla", no_wrap=True)
-    table.add_column("Concepto")
-    table.add_column("Importe", justify="right")
+    table.add_column(header="Casilla", no_wrap=True)
+    table.add_column(header="Concepto")
+    table.add_column(header="Importe", justify="right")
 
     for box_number, label, amount in rows:
-        table.add_row(box_number, label, bold_text(format_decimal(amount)))
+        table.add_row(box_number, label, bold_text(text=format_decimal(value=amount)))
 
     return table

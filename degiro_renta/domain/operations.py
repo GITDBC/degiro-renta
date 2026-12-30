@@ -129,7 +129,7 @@ class Sale:
             acquisition cost is zero.
         """
 
-        return percentage_of(self.gain_loss, self.acquisition_cost)
+        return percentage_of(part=self.gain_loss, whole=self.acquisition_cost)
 
 
 @dataclass(frozen=True, kw_only=True)

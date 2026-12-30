@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 # Own modules
+from degiro_renta.constants.money import ZERO
 from degiro_renta.domain.income import DividendIncome
-from degiro_renta.domain.money import ZERO
 
 
 def total_dividend_income(dividends: Sequence[DividendIncome]) -> Decimal:
@@ -23,7 +23,7 @@ def total_dividend_income(dividends: Sequence[DividendIncome]) -> Decimal:
         Sum of the gross amounts in EUR.
     """
 
-    return sum((dividend.gross_eur for dividend in dividends), ZERO)
+    return sum((dividend.gross_eur for dividend in dividends), start=ZERO)
 
 
 def domestic_withholdings(dividends: Sequence[DividendIncome]) -> Decimal:
@@ -43,7 +43,7 @@ def domestic_withholdings(dividends: Sequence[DividendIncome]) -> Decimal:
 
     return sum(
         (dividend.withholding_eur for dividend in dividends if dividend.domestic),
-        ZERO,
+        start=ZERO,
     )
 
 
@@ -66,5 +66,5 @@ def foreign_withholdings(dividends: Sequence[DividendIncome]) -> Decimal:
 
     return sum(
         (dividend.withholding_eur for dividend in dividends if not dividend.domestic),
-        ZERO,
+        start=ZERO,
     )

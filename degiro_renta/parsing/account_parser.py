@@ -1,10 +1,6 @@
 """
 Entry point of the parsing, which turns a Degiro Account.xlsx statement
 into an ``AccountStatement`` and warns about what it could not read.
-
-Attributes:
-    REPORTED_APART: Kinds of row that another warning already names
-        when no operation, dividend or exchange uses them.
 """
 
 # Standard libraries
@@ -13,11 +9,11 @@ from pathlib import Path
 from typing import Final
 
 # Own modules
+from degiro_renta.constants.statement import REPORTED_APART
 from degiro_renta.domain.income import DividendIncome
 from degiro_renta.domain.operations import Operation, UnvaluedOperation
 from degiro_renta.domain.statement import (
     AccountStatement,
-    StatementRowKind,
     UnclassifiedRow,
 )
 from degiro_renta.parsing.descriptions import classify_description
@@ -27,11 +23,7 @@ from degiro_renta.parsing.operations import build_group_operations, drop_unvalue
 from degiro_renta.parsing.refunds import apply_charge_refunds, apply_fee_refunds
 from degiro_renta.parsing.rows import AccountRow, read_statement_rows
 
-_LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
-
-REPORTED_APART: Final[frozenset[StatementRowKind]] = frozenset(
-    {StatementRowKind.CURRENCY_EXCHANGE, StatementRowKind.UNKNOWN}
-)
+_LOGGER: Final[logging.Logger] = logging.getLogger(name=__name__)
 
 
 def warn_on_unclassified_rows(rows: tuple[UnclassifiedRow, ...]) -> None:
@@ -185,27 +177,29 @@ def parse_account_xlsx(path: Path) -> AccountStatement:
         ValueError: If a date in the sheet is not valid.
     """
 
-    collected = read_statement_rows(path)
-    apply_charge_refunds(collected.groups)
-    unrepaid_refunds = apply_fee_refunds(collected.groups, collected.fee_refunds)
+    collected = read_statement_rows(path=path)
+    apply_charge_refunds(groups=collected.groups)
+    unrepaid_refunds = apply_fee_refunds(
+        groups=collected.groups, refunds=collected.fee_refunds
+    )
 
     operations: list[Operation] = []
     dividends: list[DividendIncome] = []
     unvalued: list[UnvaluedOperation] = []
-    conversions = pair_currency_conversions(collected.loose_exchanges)
+    conversions = pair_currency_conversions(rows=collected.loose_exchanges)
 
     orderless: list[Operation] = []
     unused: list[AccountRow] = []
 
     for key, rows in collected.groups.items():
-        group_operations, group_unvalued = build_group_operations(rows)
+        group_operations, group_unvalued = build_group_operations(rows=rows)
         operations.extend(group_operations)
 
         if isinstance(key, tuple):
             orderless.extend(group_operations)
         unvalued.extend(group_unvalued)
 
-        dividend = build_group_dividend(rows)
+        dividend = build_group_dividend(rows=rows)
         if dividend is not None:
             dividends.append(dividend)
 
@@ -214,7 +208,7 @@ def parse_account_xlsx(path: Path) -> AccountStatement:
         # figures. One that pairs with neither is a swap of currency on
         # its own, which alters the patrimony by itself.
         if not group_operations and not group_unvalued and dividend is None:
-            group_conversions = pair_currency_conversions(rows)
+            group_conversions = pair_currency_conversions(rows=rows)
             conversions.extend(group_conversions)
             if not group_conversions:
                 # A lone exchange leg and an unknown description are
@@ -222,10 +216,11 @@ def parse_account_xlsx(path: Path) -> AccountStatement:
                 unused.extend(
                     row
                     for row in rows
-                    if classify_description(row["description"]) not in REPORTED_APART
+                    if classify_description(description=row["description"])
+                    not in REPORTED_APART
                 )
 
-    operations = drop_unvalued_isins(operations, unvalued)
+    operations = drop_unvalued_isins(operations=operations, unvalued=unvalued)
     operations.sort(key=lambda operation: (operation.date, operation.time))
     dividends.sort(key=lambda dividend: dividend.date)
 
@@ -244,9 +239,9 @@ def parse_account_xlsx(path: Path) -> AccountStatement:
         last_date=collected.last_date,
     )
 
-    warn_on_unclassified_rows(statement.unclassified_rows)
-    warn_on_unused_rows(unused)
-    warn_on_orderless_operations(orderless)
-    warn_on_empty_statement(statement)
+    warn_on_unclassified_rows(rows=statement.unclassified_rows)
+    warn_on_unused_rows(rows=unused)
+    warn_on_orderless_operations(operations=orderless)
+    warn_on_empty_statement(statement=statement)
 
     return statement

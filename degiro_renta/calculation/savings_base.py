@@ -2,72 +2,17 @@
 Integration of each exercise into the savings base, with the offset
 between its two blocks and the negative balances carried forward
 (art. 49 LIRPF).
-
-Attributes:
-    OFFSET_LIMIT_RATE: Share of the positive balance of one block of
-        the savings base that the negative balance of the other block
-        may offset (art. 49 LIRPF).
-    CARRYFORWARD_YEARS: Exercises that follow the one in which a
-        negative balance arose and in which it may still be offset
-        (art. 49 LIRPF).
 """
 
 # Standard libraries
 from dataclasses import replace
 from decimal import Decimal
-from typing import Final
 
 # Own modules
-from degiro_renta.domain.money import ZERO, to_cents
+from degiro_renta.constants.fiscal import CARRYFORWARD_YEARS, OFFSET_LIMIT_RATE
+from degiro_renta.constants.money import ZERO
+from degiro_renta.domain.money import to_cents
 from degiro_renta.domain.savings import BalanceKind, LossCarryforward, SavingsBase
-
-OFFSET_LIMIT_RATE: Final[Decimal] = Decimal("0.25")
-
-CARRYFORWARD_YEARS: Final[int] = 4
-
-
-def _quarter(balance: Decimal) -> Decimal:
-    """
-    Compute the 25% of a positive balance that the other block may
-    offset.
-
-    Args:
-        balance: Balance of one block of the savings base.
-
-    Returns:
-        A quarter of the balance rounded to the cent, zero when the
-        balance is not positive.
-    """
-
-    return to_cents(max(balance, ZERO) * OFFSET_LIMIT_RATE)
-
-
-def _consume(
-    pending: list[LossCarryforward], available: Decimal
-) -> tuple[Decimal, list[LossCarryforward]]:
-    """
-    Offset pending negative balances, oldest first, up to an amount.
-
-    Args:
-        pending: Negative balances of earlier years still pending,
-            oldest first.
-        available: Most that may be offset.
-
-    Returns:
-        The amount offset and the balances still pending afterwards.
-    """
-
-    used = ZERO
-    left: list[LossCarryforward] = []
-
-    for entry in pending:
-        take = min(entry.amount_eur, max(available - used, ZERO))
-        used += take
-
-        if entry.amount_eur > take:
-            left.append(replace(entry, amount_eur=entry.amount_eur - take))
-
-    return used, left
 
 
 def integrate_savings_base(  # noqa: PLR0913 - the inputs art. 49 integrates
@@ -111,8 +56,8 @@ def integrate_savings_base(  # noqa: PLR0913 - the inputs art. 49 integrates
     """
 
     capital_income = dividend_income + interest_income + debt_income
-    limit_on_income = _quarter(capital_income)
-    limit_on_gains = _quarter(capital_gains)
+    limit_on_income = _quarter(balance=capital_income)
+    limit_on_gains = _quarter(balance=capital_gains)
 
     gains_left = capital_gains
     income_left = capital_income
@@ -132,19 +77,23 @@ def integrate_savings_base(  # noqa: PLR0913 - the inputs art. 49 integrates
     prior_gains = [e for e in alive if e.kind is BalanceKind.GAINS]
     prior_income = [e for e in alive if e.kind is BalanceKind.CAPITAL_INCOME]
 
-    gains_own, prior_gains = _consume(prior_gains, max(gains_left, ZERO))
+    gains_own, prior_gains = _consume(
+        pending=prior_gains, available=max(gains_left, ZERO)
+    )
     gains_left -= gains_own
-    income_own, prior_income = _consume(prior_income, max(income_left, ZERO))
+    income_own, prior_income = _consume(
+        pending=prior_income, available=max(income_left, ZERO)
+    )
     income_left -= income_own
 
     income_cross, prior_income = _consume(
-        prior_income,
-        min(max(gains_left, ZERO), limit_on_gains - income_offset),
+        pending=prior_income,
+        available=min(max(gains_left, ZERO), limit_on_gains - income_offset),
     )
     gains_left -= income_cross
     gains_cross, prior_gains = _consume(
-        prior_gains,
-        min(max(income_left, ZERO), limit_on_income - gains_offset),
+        pending=prior_gains,
+        available=min(max(income_left, ZERO), limit_on_income - gains_offset),
     )
     income_left -= gains_cross
 
@@ -196,3 +145,47 @@ def integrate_savings_base(  # noqa: PLR0913 - the inputs art. 49 integrates
     )
 
     return savings, remaining
+
+
+def _quarter(balance: Decimal) -> Decimal:
+    """
+    Compute the 25% of a positive balance that the other block may
+    offset.
+
+    Args:
+        balance: Balance of one block of the savings base.
+
+    Returns:
+        A quarter of the balance rounded to the cent, zero when the
+        balance is not positive.
+    """
+
+    return to_cents(value=max(balance, ZERO) * OFFSET_LIMIT_RATE)
+
+
+def _consume(
+    pending: list[LossCarryforward], available: Decimal
+) -> tuple[Decimal, list[LossCarryforward]]:
+    """
+    Offset pending negative balances, oldest first, up to an amount.
+
+    Args:
+        pending: Negative balances of earlier years still pending,
+            oldest first.
+        available: Most that may be offset.
+
+    Returns:
+        The amount offset and the balances still pending afterwards.
+    """
+
+    used = ZERO
+    left: list[LossCarryforward] = []
+
+    for entry in pending:
+        take = min(entry.amount_eur, max(available - used, ZERO))
+        used += take
+
+        if entry.amount_eur > take:
+            left.append(replace(entry, amount_eur=entry.amount_eur - take))
+
+    return used, left

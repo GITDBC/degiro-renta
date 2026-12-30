@@ -26,44 +26,9 @@ from degiro_renta import parse_account_xlsx
 from tests.conftest import account_row, connectivity_total, write_account_xlsx
 
 WRAPPED_QUANTITY: Final[int] = 120
-WRAPPED_AMOUNT: Final[Decimal] = Decimal("1828.32")
+WRAPPED_AMOUNT: Final[Decimal] = Decimal(value="1828.32")
 WRAPPED_THOUSANDS_QUANTITY: Final[int] = 3000
-WRAPPED_THOUSANDS_AMOUNT: Final[Decimal] = Decimal("45708.0")
-
-
-def wrapped_description_rows() -> list[list[object]]:
-    """
-    Build a sale whose description Degiro wrapped onto a second row.
-
-    The first row keeps the leading text and the amount; the tail with
-    the ``@price`` fragment lands on a row with every other column
-    empty, exactly as the real export does for long product names.
-
-    Returns:
-        Account-statement rows: the fee, the truncated sale row and its
-        continuation row.
-    """
-
-    continuation: list[object] = [None] * 12
-    continuation[5] = "USD A@15,236 EUR (IE0000000011)"
-
-    return [
-        account_row(
-            "Costes de transacción y/o externos de DEGIRO",
-            currency="EUR",
-            amount=-1,
-            isin="IE0000000011",
-            order_id="ORDER1",
-        ),
-        account_row(
-            "Venta 120 Qux Global Sector UCITS ETF ",
-            currency="EUR",
-            amount=float(WRAPPED_AMOUNT),
-            isin="IE0000000011",
-            order_id="ORDER1",
-        ),
-        continuation,
-    ]
+WRAPPED_THOUSANDS_AMOUNT: Final[Decimal] = Decimal(value="45708.0")
 
 
 class TestAccountWrappedRows:
@@ -90,9 +55,11 @@ class TestAccountWrappedRows:
             None.
         """
 
-        path = write_account_xlsx(tmp_path / "wrapped.xlsx", wrapped_description_rows())
+        path = write_account_xlsx(
+            path=tmp_path / "wrapped.xlsx", rows=wrapped_description_rows()
+        )
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == 1
 
@@ -101,7 +68,7 @@ class TestAccountWrappedRows:
         assert operation.isin == "IE0000000011"
         assert operation.quantity == WRAPPED_QUANTITY
         assert operation.amount_eur == WRAPPED_AMOUNT
-        assert operation.fee_eur == Decimal(-1)
+        assert operation.fee_eur == Decimal(value=-1)
         assert operation.product == "Qux Global Sector UCITS ETF USD A"
 
     def test_unparseable_operation_row_is_reported(
@@ -123,17 +90,17 @@ class TestAccountWrappedRows:
 
         rows = [
             account_row(
-                "Venta 120 Something With No Price Marker",
+                description="Venta 120 Something With No Price Marker",
                 currency="EUR",
                 amount=1828.32,
                 isin="IE0000000011",
                 order_id="ORDER1",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "broken.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "broken.xlsx", rows=rows)
 
-        with caplog.at_level(logging.ERROR):
-            statement = parse_account_xlsx(path)
+        with caplog.at_level(level=logging.ERROR):
+            statement = parse_account_xlsx(path=path)
             ops = statement.operations
 
         assert ops == ()
@@ -157,13 +124,15 @@ class TestAccountWrappedRows:
             None.
         """
 
-        path = write_account_xlsx(tmp_path / "wrapped.xlsx", wrapped_description_rows())
+        path = write_account_xlsx(
+            path=tmp_path / "wrapped.xlsx", rows=wrapped_description_rows()
+        )
 
-        statement = parse_account_xlsx(path)
-        ops, fees = statement.operations, connectivity_total(statement)
+        statement = parse_account_xlsx(path=path)
+        ops, fees = statement.operations, connectivity_total(statement=statement)
 
         assert len(ops) == 1
-        assert fees == Decimal(0)
+        assert fees == Decimal(value=0)
 
     def test_wrapped_description_with_thousands_quantity(self, tmp_path: Path) -> None:
         """
@@ -187,7 +156,7 @@ class TestAccountWrappedRows:
 
         rows = [
             account_row(
-                "Venta 3.000 Qux Global Sector UCITS ETF ",
+                description="Venta 3.000 Qux Global Sector UCITS ETF ",
                 currency="EUR",
                 amount=float(WRAPPED_THOUSANDS_AMOUNT),
                 isin="IE0000000011",
@@ -195,11 +164,46 @@ class TestAccountWrappedRows:
             ),
             continuation,
         ]
-        path = write_account_xlsx(tmp_path / "wrapped_k.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "wrapped_k.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == 1
         assert ops[0].quantity == WRAPPED_THOUSANDS_QUANTITY
         assert ops[0].amount_eur == WRAPPED_THOUSANDS_AMOUNT
         assert ops[0].product == "Qux Global Sector UCITS ETF USD A"
+
+
+def wrapped_description_rows() -> list[list[object]]:
+    """
+    Build a sale whose description Degiro wrapped onto a second row.
+
+    The first row keeps the leading text and the amount; the tail with
+    the ``@price`` fragment lands on a row with every other column
+    empty, exactly as the real export does for long product names.
+
+    Returns:
+        Account-statement rows: the fee, the truncated sale row and its
+        continuation row.
+    """
+
+    continuation: list[object] = [None] * 12
+    continuation[5] = "USD A@15,236 EUR (IE0000000011)"
+
+    return [
+        account_row(
+            description="Costes de transacción y/o externos de DEGIRO",
+            currency="EUR",
+            amount=-1,
+            isin="IE0000000011",
+            order_id="ORDER1",
+        ),
+        account_row(
+            description="Venta 120 Qux Global Sector UCITS ETF ",
+            currency="EUR",
+            amount=float(WRAPPED_AMOUNT),
+            isin="IE0000000011",
+            order_id="ORDER1",
+        ),
+        continuation,
+    ]

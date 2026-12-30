@@ -61,175 +61,6 @@ THOUSANDS_PARTIAL_TOTAL_SHARES: Final[int] = 2000
 type ParsedAccount = tuple[tuple[Operation, ...], Decimal]
 
 
-def sample_rows() -> list[list[object]]:
-    """
-    Build a sample statement with four operations and one connectivity
-    fee.
-
-    Returns:
-        Account-statement rows: one EUR buy, two USD buys, one USD
-        sell, and one connectivity fee.
-    """
-
-    return [
-        # USD sell via currency exchange. As in the real export, the
-        # currency that leaves is "Retirada" and the one that enters is
-        # "Ingreso".
-        account_row(
-            "Retirada Cambio de Divisa",
-            currency="USD",
-            amount=-450.0,
-            isin="US0000000001",
-            order_id="ORD-SELL-USD",
-            date_str="10-06-2026",
-        ),
-        account_row(
-            "Ingreso Cambio de Divisa",
-            currency="EUR",
-            amount=450.0,
-            isin="US0000000001",
-            order_id="ORD-SELL-USD",
-            date_str="10-06-2026",
-        ),
-        account_row(
-            "Costes de transacción y/o externos de DEGIRO",
-            currency="EUR",
-            amount=-1.0,
-            isin="US0000000001",
-            order_id="ORD-SELL-USD",
-            date_str="10-06-2026",
-        ),
-        account_row(
-            "Venta 15 Fake USD ADR@30 USD (US0000000001)",
-            currency="USD",
-            amount=450.0,
-            isin="US0000000001",
-            order_id="ORD-SELL-USD",
-            date_str="10-06-2026",
-        ),
-        # USD buy (second) via currency exchange. The euros leave
-        # ("Retirada") and the dollars enter ("Ingreso").
-        account_row(
-            "Ingreso Cambio de Divisa",
-            currency="USD",
-            amount=250.0,
-            isin="US0000000001",
-            order_id="ORD-BUY-USD2",
-            date_str="05-03-2026",
-        ),
-        account_row(
-            "Retirada Cambio de Divisa",
-            currency="EUR",
-            amount=-250.0,
-            isin="US0000000001",
-            order_id="ORD-BUY-USD2",
-            date_str="05-03-2026",
-        ),
-        account_row(
-            "Costes de transacción y/o externos de DEGIRO",
-            currency="EUR",
-            amount=-1.0,
-            isin="US0000000001",
-            order_id="ORD-BUY-USD2",
-            date_str="05-03-2026",
-        ),
-        account_row(
-            "Compra 10 Fake USD ADR@25 USD (US0000000001)",
-            currency="USD",
-            amount=-250.0,
-            isin="US0000000001",
-            order_id="ORD-BUY-USD2",
-            date_str="05-03-2026",
-        ),
-        # USD buy (first) via currency exchange.
-        account_row(
-            "Ingreso Cambio de Divisa",
-            currency="USD",
-            amount=200.0,
-            isin="US0000000001",
-            order_id="ORD-BUY-USD1",
-            date_str="15-02-2026",
-            time="09:00",
-        ),
-        account_row(
-            "Retirada Cambio de Divisa",
-            currency="EUR",
-            amount=-200.0,
-            isin="US0000000001",
-            order_id="ORD-BUY-USD1",
-            date_str="15-02-2026",
-            time="09:00",
-        ),
-        account_row(
-            "Costes de transacción y/o externos de DEGIRO",
-            currency="EUR",
-            amount=-1.0,
-            isin="US0000000001",
-            order_id="ORD-BUY-USD1",
-            date_str="15-02-2026",
-            time="09:00",
-        ),
-        account_row(
-            "Compra 10 Fake USD ADR@20 USD (US0000000001)",
-            currency="USD",
-            amount=-200.0,
-            isin="US0000000001",
-            order_id="ORD-BUY-USD1",
-            date_str="15-02-2026",
-            time="09:00",
-        ),
-        # Connectivity fee (no ISIN, no Order ID).
-        account_row(
-            "Comisión de conectividad con el mercado (XETRA) 2025",
-            currency="EUR",
-            amount=-2.5,
-            date_str="10-02-2026",
-            time="08:00",
-        ),
-        # Direct EUR buy.
-        account_row(
-            "Costes de transacción y/o externos de DEGIRO",
-            currency="EUR",
-            amount=-1.0,
-            isin="IE0000000099",
-            order_id="ORD-BUY-EUR",
-            date_str="01-02-2026",
-            time="08:00",
-        ),
-        account_row(
-            "Compra 10 Fake EUR ETF@10 EUR (IE0000000099)",
-            currency="EUR",
-            amount=-100.0,
-            isin="IE0000000099",
-            order_id="ORD-BUY-EUR",
-            date_str="01-02-2026",
-            time="08:00",
-        ),
-    ]
-
-
-@pytest.fixture(scope="module")
-def parsed(tmp_path_factory: pytest.TempPathFactory) -> ParsedAccount:
-    """
-    Parse the sample XLSX once per module and reuse the result.
-
-    Args:
-        tmp_path_factory: Factory of temporary directories shared by the
-            session.
-
-    Returns:
-        Operations of the sample, from ``parse_account_xlsx``, and the
-        total of its connectivity fees.
-    """
-
-    path = tmp_path_factory.mktemp("account") / "Account.xlsx"
-    write_account_xlsx(path, sample_rows())
-
-    statement = parse_account_xlsx(path)
-
-    return statement.operations, connectivity_total(statement)
-
-
 class TestParser:
     """
     Tests of the parsing of the Degiro account statement into
@@ -269,8 +100,8 @@ class TestParser:
         dates = [o.date for o in ops]
 
         assert dates == sorted(dates)
-        assert ops[0].date == date(2026, 2, 1)
-        assert ops[-1].date == date(2026, 6, 10)
+        assert ops[0].date == date(year=2026, month=2, day=1)
+        assert ops[-1].date == date(year=2026, month=6, day=10)
 
     def test_parse_direct_eur_buy(self, parsed: ParsedAccount) -> None:
         """
@@ -289,8 +120,8 @@ class TestParser:
 
         assert eur_buy.operation_type == OperationType.BUY
         assert eur_buy.quantity == EXPECTED_EUR_BUY_QUANTITY
-        assert eur_buy.amount_eur == Decimal("-100.00")
-        assert eur_buy.fee_eur == Decimal("-1.00")
+        assert eur_buy.amount_eur == Decimal(value="-100.00")
+        assert eur_buy.fee_eur == Decimal(value="-1.00")
 
     def test_parse_usd_buy_uses_real_eur_amount(self, parsed: ParsedAccount) -> None:
         """
@@ -311,11 +142,11 @@ class TestParser:
             if o.isin == "US0000000001"
             and o.operation_type == OperationType.BUY
             and o.quantity == EXPECTED_USD_BUY_QUANTITY
-            and o.date == date(2026, 2, 15)
+            and o.date == date(year=2026, month=2, day=15)
         )
 
-        assert usd_buy.amount_eur == Decimal("-200.00")
-        assert usd_buy.fee_eur == Decimal("-1.00")
+        assert usd_buy.amount_eur == Decimal(value="-200.00")
+        assert usd_buy.fee_eur == Decimal(value="-1.00")
 
     def test_parse_usd_sell(self, parsed: ParsedAccount) -> None:
         """
@@ -334,8 +165,8 @@ class TestParser:
 
         assert sell.isin == "US0000000001"
         assert sell.quantity == EXPECTED_SELL_QUANTITY
-        assert sell.amount_eur == Decimal("450.00")
-        assert sell.fee_eur == Decimal("-1.00")
+        assert sell.amount_eur == Decimal(value="450.00")
+        assert sell.fee_eur == Decimal(value="-1.00")
 
     def test_parse_connectivity_fee_separate(self, parsed: ParsedAccount) -> None:
         """
@@ -351,7 +182,7 @@ class TestParser:
 
         _, connectivity_fees = parsed
 
-        assert connectivity_fees == Decimal("2.50")
+        assert connectivity_fees == Decimal(value="2.50")
 
     def test_parse_amount_exact_precision(self, tmp_path: Path) -> None:
         """
@@ -367,20 +198,20 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 1 Foo@1250.4 EUR (ESQUOTE000)",
+                description="Compra 1 Foo@1250.4 EUR (ESQUOTE000)",
                 currency="EUR",
                 amount=1250.4,
                 isin="ESQUOTE000",
                 order_id="ORD-PREC",
             )
         ]
-        path = write_account_xlsx(tmp_path / "prec.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "prec.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
-        assert ops[0].amount_eur == Decimal("1250.4")
+        assert ops[0].amount_eur == Decimal(value="1250.4")
         # The European parser would strip the dot and yield 12504.
-        assert ops[0].amount_eur != Decimal("12504")
+        assert ops[0].amount_eur != Decimal(value="12504")
 
     def test_parse_subcent_amount_precision(self, tmp_path: Path) -> None:
         """
@@ -395,22 +226,22 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 1 Foo@1 EUR (ESQUOTE000)",
+                description="Compra 1 Foo@1 EUR (ESQUOTE000)",
                 currency="EUR",
                 amount=-2468.1357,
                 isin="ESQUOTE000",
                 order_id="ORD-SUBCENT",
             )
         ]
-        path = write_account_xlsx(tmp_path / "subcent.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "subcent.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
-        assert ops[0].amount_eur == Decimal("-2468.1357")
+        assert ops[0].amount_eur == Decimal(value="-2468.1357")
 
     @pytest.mark.parametrize(
-        ("raw", "expected"),
-        [("", Decimal(0)), ("2045.35", Decimal("2045.35"))],
+        argnames=("raw", "expected"),
+        argvalues=[("", Decimal(value=0)), ("2045.35", Decimal(value="2045.35"))],
         ids=["empty-cell-is-zero", "dot-decimal-text"],
     )
     def test_amount_to_decimal_converts_valid_text(
@@ -431,7 +262,7 @@ class TestParser:
             None.
         """
 
-        assert amount_to_decimal(raw) == expected
+        assert amount_to_decimal(text=raw) == expected
 
     def test_amount_to_decimal_invalid_input_raises_valueerror(self) -> None:
         """
@@ -441,8 +272,10 @@ class TestParser:
             None.
         """
 
-        with pytest.raises(ValueError, match="Importe no numérico") as error:
-            amount_to_decimal("not-a-number")
+        with pytest.raises(
+            expected_exception=ValueError, match="Importe no numérico"
+        ) as error:
+            amount_to_decimal(text="not-a-number")
 
         assert error.value.__cause__ is not None
 
@@ -459,40 +292,40 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 10 Foo@10 EUR (ESMULTI0001)",
+                description="Compra 10 Foo@10 EUR (ESMULTI0001)",
                 currency="EUR",
                 amount=-100.0,
                 isin="ESMULTI0001",
                 order_id="ORD-FEES",
             ),
             account_row(
-                "Spanish Transaction Tax",
+                description="Spanish Transaction Tax",
                 currency="EUR",
                 amount=-1.5,
                 isin="ESMULTI0001",
                 order_id="ORD-FEES",
             ),
             account_row(
-                "Spanish Transaction Tax",
+                description="Spanish Transaction Tax",
                 currency="EUR",
                 amount=-2.5,
                 isin="ESMULTI0001",
                 order_id="ORD-FEES",
             ),
             account_row(
-                "Costes de transacción y/o externos de DEGIRO",
+                description="Costes de transacción y/o externos de DEGIRO",
                 currency="EUR",
                 amount=-1.0,
                 isin="ESMULTI0001",
                 order_id="ORD-FEES",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "fees.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "fees.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == 1
-        assert ops[0].fee_eur == Decimal("-5.0")
+        assert ops[0].fee_eur == Decimal(value="-5.0")
 
     def test_parse_partial_executions_proportional_fees(self, tmp_path: Path) -> None:
         """
@@ -507,46 +340,46 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 137 Bar@2 EUR (ESPARTIAL01)",
+                description="Compra 137 Bar@2 EUR (ESPARTIAL01)",
                 currency="EUR",
                 amount=-274.0,
                 isin="ESPARTIAL01",
                 order_id="ORD-PARTIAL",
             ),
             account_row(
-                "Compra 8 Bar@2 EUR (ESPARTIAL01)",
+                description="Compra 8 Bar@2 EUR (ESPARTIAL01)",
                 currency="EUR",
                 amount=-16.0,
                 isin="ESPARTIAL01",
                 order_id="ORD-PARTIAL",
             ),
             account_row(
-                "Costes de transacción y/o externos de DEGIRO",
+                description="Costes de transacción y/o externos de DEGIRO",
                 currency="EUR",
                 amount=-3.9,
                 isin="ESPARTIAL01",
                 order_id="ORD-PARTIAL",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "partial.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "partial.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == EXPECTED_PARTIAL_OPS
         by_qty = {o.quantity: o for o in ops}
-        total_fee = Decimal("-3.9")
+        total_fee = Decimal(value="-3.9")
 
         major = by_qty[PARTIAL_MAJOR_SHARES]
         minor = by_qty[PARTIAL_MINOR_SHARES]
 
-        assert major.amount_eur == Decimal("-274.0")
-        assert minor.amount_eur == Decimal("-16.0")
-        assert major.fee_eur == total_fee * Decimal(PARTIAL_MAJOR_SHARES) / Decimal(
-            PARTIAL_TOTAL_SHARES
-        )
-        assert minor.fee_eur == total_fee * Decimal(PARTIAL_MINOR_SHARES) / Decimal(
-            PARTIAL_TOTAL_SHARES
-        )
+        assert major.amount_eur == Decimal(value="-274.0")
+        assert minor.amount_eur == Decimal(value="-16.0")
+        assert major.fee_eur == total_fee * Decimal(
+            value=PARTIAL_MAJOR_SHARES
+        ) / Decimal(value=PARTIAL_TOTAL_SHARES)
+        assert minor.fee_eur == total_fee * Decimal(
+            value=PARTIAL_MINOR_SHARES
+        ) / Decimal(value=PARTIAL_TOTAL_SHARES)
         # Fees reconstruct exactly to the original total.
         assert major.fee_eur + minor.fee_eur == total_fee
 
@@ -564,7 +397,7 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 10 Foo@10 EUR (ESORPHAN001)",
+                description="Compra 10 Foo@10 EUR (ESORPHAN001)",
                 currency="EUR",
                 amount=-100.0,
                 isin="ESORPHAN001",
@@ -572,11 +405,11 @@ class TestParser:
             ),
             # Wrap artifact: only a description, no ISIN and no Order
             # ID.
-            account_row("Bank: 120,50 EUR"),
+            account_row(description="Bank: 120,50 EUR"),
         ]
-        path = write_account_xlsx(tmp_path / "wrap.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "wrap.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == 1
         assert ops[0].isin == "ESORPHAN001"
@@ -594,16 +427,16 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 10 Foo@10 EUR (ESHEADER001)",
+                description="Compra 10 Foo@10 EUR (ESHEADER001)",
                 currency="EUR",
                 amount=-100.0,
                 isin="ESHEADER001",
                 order_id="ORD-HDR",
             )
         ]
-        path = write_account_xlsx(tmp_path / "header.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "header.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == 1
 
@@ -630,24 +463,24 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 10 Fake@10 USD (US0000000099)",
+                description="Compra 10 Fake@10 USD (US0000000099)",
                 currency="USD",
                 amount=-100.0,
                 isin="US0000000099",
                 order_id="ORD-1",
             ),
             account_row(
-                "Compra 5 Real@10 EUR (ES0000000001)",
+                description="Compra 5 Real@10 EUR (ES0000000001)",
                 currency="EUR",
                 amount=-50.0,
                 isin="ES0000000001",
                 order_id="ORD-2",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "nofx.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "nofx.xlsx", rows=rows)
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_account_xlsx(path)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_account_xlsx(path=path)
 
         # The euro order survives; only the unvaluable ISIN is dropped.
         assert [operation.isin for operation in statement.operations] == [
@@ -672,23 +505,23 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 10 Fake@10 EUR (US0000000099)",
+                description="Compra 10 Fake@10 EUR (US0000000099)",
                 currency="EUR",
                 amount=-100.0,
                 isin="US0000000099",
                 order_id="ORD-EUR",
             ),
             account_row(
-                "Compra 10 Fake@10 USD (US0000000099)",
+                description="Compra 10 Fake@10 USD (US0000000099)",
                 currency="USD",
                 amount=-100.0,
                 isin="US0000000099",
                 order_id="ORD-USD",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "mixed.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "mixed.xlsx", rows=rows)
 
-        statement = parse_account_xlsx(path)
+        statement = parse_account_xlsx(path=path)
 
         assert statement.operations == ()
         assert len(statement.unvalued_operations) == 1
@@ -704,14 +537,16 @@ class TestParser:
             None.
         """
 
-        rows = [account_row("Texto sin clasificar", currency="EUR", amount=-1.0)]
-        path = write_account_xlsx(tmp_path / "orphan.xlsx", rows)
+        rows = [
+            account_row(description="Texto sin clasificar", currency="EUR", amount=-1.0)
+        ]
+        path = write_account_xlsx(path=tmp_path / "orphan.xlsx", rows=rows)
 
-        statement = parse_account_xlsx(path)
-        ops, fees = statement.operations, connectivity_total(statement)
+        statement = parse_account_xlsx(path=path)
+        ops, fees = statement.operations, connectivity_total(statement=statement)
 
         assert ops == ()
-        assert fees == Decimal(0)
+        assert fees == Decimal(value=0)
 
     def test_parse_group_without_buy_sell_header(self, tmp_path: Path) -> None:
         """
@@ -726,16 +561,16 @@ class TestParser:
 
         rows = [
             account_row(
-                "Costes de transacción",
+                description="Costes de transacción",
                 currency="EUR",
                 amount=-1.0,
                 isin="IE0000000077",
                 order_id="ORD-X",
             )
         ]
-        path = write_account_xlsx(tmp_path / "feeonly.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "feeonly.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert ops == ()
 
@@ -751,13 +586,13 @@ class TestParser:
             None.
         """
 
-        path = write_account_xlsx(tmp_path / "empty.xlsx", [])
+        path = write_account_xlsx(path=tmp_path / "empty.xlsx", rows=[])
 
-        statement = parse_account_xlsx(path)
-        ops, fees = statement.operations, connectivity_total(statement)
+        statement = parse_account_xlsx(path=path)
+        ops, fees = statement.operations, connectivity_total(statement=statement)
 
         assert ops == ()
-        assert fees == Decimal(0)
+        assert fees == Decimal(value=0)
 
     def test_parse_malformed_amount_row_is_skipped(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -776,26 +611,26 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 1 Foo@1 EUR (ESMALFORM01)",
+                description="Compra 1 Foo@1 EUR (ESMALFORM01)",
                 currency="EUR",
                 amount="N/A",
                 isin="ESMALFORM01",
                 order_id="ORD-MAL",
             )
         ]
-        path = write_account_xlsx(tmp_path / "malformed.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "malformed.xlsx", rows=rows)
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_account_xlsx(path)
-        ops, fees = statement.operations, connectivity_total(statement)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_account_xlsx(path=path)
+        ops, fees = statement.operations, connectivity_total(statement=statement)
 
         assert ops == ()
-        assert fees == Decimal(0)
+        assert fees == Decimal(value=0)
         assert "importe inválido" in caplog.text.lower()
 
     @pytest.mark.parametrize(
-        ("raw", "expected"),
-        [
+        argnames=("raw", "expected"),
+        argvalues=[
             ("10", 10),
             ("1.203", 1203),
             ("3.000", 3000),
@@ -828,11 +663,11 @@ class TestParser:
             None.
         """
 
-        assert quantity_to_int(raw) == expected
+        assert quantity_to_int(text=raw) == expected
 
     @pytest.mark.parametrize(
-        ("description", "amount", "expected_quantity"),
-        [
+        argnames=("description", "amount", "expected_quantity"),
+        argvalues=[
             (
                 "Compra 1.203 Qux World Equity UCITS ETF USD "
                 "Acc@3,8125 EUR (IE0000000012)",
@@ -884,20 +719,20 @@ class TestParser:
 
         rows = [
             account_row(
-                description,
+                description=description,
                 currency="EUR",
                 amount=amount,
                 isin="IE0000000012",
                 order_id="ORD-QTY",
             )
         ]
-        path = write_account_xlsx(tmp_path / "quantity.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "quantity.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == 1
         assert ops[0].quantity == expected_quantity
-        assert ops[0].amount_eur == Decimal(str(amount))
+        assert ops[0].amount_eur == Decimal(value=str(object=amount))
 
     def test_parse_partial_executions_with_thousands_quantities(
         self, tmp_path: Path
@@ -920,44 +755,44 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 1.500 Bar@2 EUR (ESPARTIAL02)",
+                description="Compra 1.500 Bar@2 EUR (ESPARTIAL02)",
                 currency="EUR",
                 amount=-3000.0,
                 isin="ESPARTIAL02",
                 order_id="ORD-PARTIAL-K",
             ),
             account_row(
-                "Compra 500 Bar@2 EUR (ESPARTIAL02)",
+                description="Compra 500 Bar@2 EUR (ESPARTIAL02)",
                 currency="EUR",
                 amount=-1000.0,
                 isin="ESPARTIAL02",
                 order_id="ORD-PARTIAL-K",
             ),
             account_row(
-                "Costes de transacción y/o externos de DEGIRO",
+                description="Costes de transacción y/o externos de DEGIRO",
                 currency="EUR",
                 amount=-4.0,
                 isin="ESPARTIAL02",
                 order_id="ORD-PARTIAL-K",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "partial_k.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "partial_k.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == EXPECTED_PARTIAL_OPS
         by_qty = {o.quantity: o for o in ops}
-        total_fee = Decimal("-4.0")
+        total_fee = Decimal(value="-4.0")
 
         major = by_qty[THOUSANDS_PARTIAL_MAJOR_SHARES]
         minor = by_qty[THOUSANDS_PARTIAL_MINOR_SHARES]
 
         assert major.fee_eur == total_fee * Decimal(
-            THOUSANDS_PARTIAL_MAJOR_SHARES
-        ) / Decimal(THOUSANDS_PARTIAL_TOTAL_SHARES)
+            value=THOUSANDS_PARTIAL_MAJOR_SHARES
+        ) / Decimal(value=THOUSANDS_PARTIAL_TOTAL_SHARES)
         assert minor.fee_eur == total_fee * Decimal(
-            THOUSANDS_PARTIAL_MINOR_SHARES
-        ) / Decimal(THOUSANDS_PARTIAL_TOTAL_SHARES)
+            value=THOUSANDS_PARTIAL_MINOR_SHARES
+        ) / Decimal(value=THOUSANDS_PARTIAL_TOTAL_SHARES)
         assert major.fee_eur + minor.fee_eur == total_fee
 
     def test_parse_fractional_quantity_is_reported_not_rounded(
@@ -980,17 +815,17 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 0,5 Fondo Fraccionado@10 EUR (ESFRAC00001)",
+                description="Compra 0,5 Fondo Fraccionado@10 EUR (ESFRAC00001)",
                 currency="EUR",
                 amount=-5.0,
                 isin="ESFRAC00001",
                 order_id="ORD-FRAC",
             )
         ]
-        path = write_account_xlsx(tmp_path / "fractional.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "fractional.xlsx", rows=rows)
 
-        with caplog.at_level(logging.ERROR):
-            ops = parse_account_xlsx(path).operations
+        with caplog.at_level(level=logging.ERROR):
+            ops = parse_account_xlsx(path=path).operations
 
         assert ops == ()
         assert "ilegible" in caplog.text
@@ -1018,17 +853,17 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 1.203 Qux World Equity UCITS ETF USD Acc",
+                description="Compra 1.203 Qux World Equity UCITS ETF USD Acc",
                 currency="EUR",
                 amount=-4586.4375,
                 isin="IE0000000012",
                 order_id="ORD-NOPRICE",
             )
         ]
-        path = write_account_xlsx(tmp_path / "noprice.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "noprice.xlsx", rows=rows)
 
-        with caplog.at_level(logging.ERROR):
-            ops = parse_account_xlsx(path).operations
+        with caplog.at_level(level=logging.ERROR):
+            ops = parse_account_xlsx(path=path).operations
 
         assert ops == ()
         assert "ilegible" in caplog.text
@@ -1053,7 +888,7 @@ class TestParser:
 
         rows = [
             account_row(
-                "Compra 1.203 Qux World Equity UCITS ETF USD "
+                description="Compra 1.203 Qux World Equity UCITS ETF USD "
                 "Acc@3,8125 EUR (IE0000000012)",
                 currency="EUR",
                 amount=-4586.4375,
@@ -1061,11 +896,183 @@ class TestParser:
                 order_id="ORD-PRICE",
             )
         ]
-        path = write_account_xlsx(tmp_path / "price.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "price.xlsx", rows=rows)
 
-        ops = parse_account_xlsx(path).operations
+        ops = parse_account_xlsx(path=path).operations
 
         assert len(ops) == 1
         # 1203 units at 3,8125 EUR each reconstruct the exact
         # consideration.
-        assert ops[0].amount_eur == Decimal(ops[0].quantity) * Decimal("3.8125") * -1
+        assert (
+            ops[0].amount_eur
+            == Decimal(value=ops[0].quantity) * Decimal(value="3.8125") * -1
+        )
+
+
+def sample_rows() -> list[list[object]]:
+    """
+    Build a sample statement with four operations and one connectivity
+    fee.
+
+    Returns:
+        Account-statement rows: one EUR buy, two USD buys, one USD
+        sell, and one connectivity fee.
+    """
+
+    return [
+        # USD sell via currency exchange. As in the real export, the
+        # currency that leaves is "Retirada" and the one that enters is
+        # "Ingreso".
+        account_row(
+            description="Retirada Cambio de Divisa",
+            currency="USD",
+            amount=-450.0,
+            isin="US0000000001",
+            order_id="ORD-SELL-USD",
+            date_str="10-06-2026",
+        ),
+        account_row(
+            description="Ingreso Cambio de Divisa",
+            currency="EUR",
+            amount=450.0,
+            isin="US0000000001",
+            order_id="ORD-SELL-USD",
+            date_str="10-06-2026",
+        ),
+        account_row(
+            description="Costes de transacción y/o externos de DEGIRO",
+            currency="EUR",
+            amount=-1.0,
+            isin="US0000000001",
+            order_id="ORD-SELL-USD",
+            date_str="10-06-2026",
+        ),
+        account_row(
+            description="Venta 15 Fake USD ADR@30 USD (US0000000001)",
+            currency="USD",
+            amount=450.0,
+            isin="US0000000001",
+            order_id="ORD-SELL-USD",
+            date_str="10-06-2026",
+        ),
+        # USD buy (second) via currency exchange. The euros leave
+        # ("Retirada") and the dollars enter ("Ingreso").
+        account_row(
+            description="Ingreso Cambio de Divisa",
+            currency="USD",
+            amount=250.0,
+            isin="US0000000001",
+            order_id="ORD-BUY-USD2",
+            date_str="05-03-2026",
+        ),
+        account_row(
+            description="Retirada Cambio de Divisa",
+            currency="EUR",
+            amount=-250.0,
+            isin="US0000000001",
+            order_id="ORD-BUY-USD2",
+            date_str="05-03-2026",
+        ),
+        account_row(
+            description="Costes de transacción y/o externos de DEGIRO",
+            currency="EUR",
+            amount=-1.0,
+            isin="US0000000001",
+            order_id="ORD-BUY-USD2",
+            date_str="05-03-2026",
+        ),
+        account_row(
+            description="Compra 10 Fake USD ADR@25 USD (US0000000001)",
+            currency="USD",
+            amount=-250.0,
+            isin="US0000000001",
+            order_id="ORD-BUY-USD2",
+            date_str="05-03-2026",
+        ),
+        # USD buy (first) via currency exchange.
+        account_row(
+            description="Ingreso Cambio de Divisa",
+            currency="USD",
+            amount=200.0,
+            isin="US0000000001",
+            order_id="ORD-BUY-USD1",
+            date_str="15-02-2026",
+            time="09:00",
+        ),
+        account_row(
+            description="Retirada Cambio de Divisa",
+            currency="EUR",
+            amount=-200.0,
+            isin="US0000000001",
+            order_id="ORD-BUY-USD1",
+            date_str="15-02-2026",
+            time="09:00",
+        ),
+        account_row(
+            description="Costes de transacción y/o externos de DEGIRO",
+            currency="EUR",
+            amount=-1.0,
+            isin="US0000000001",
+            order_id="ORD-BUY-USD1",
+            date_str="15-02-2026",
+            time="09:00",
+        ),
+        account_row(
+            description="Compra 10 Fake USD ADR@20 USD (US0000000001)",
+            currency="USD",
+            amount=-200.0,
+            isin="US0000000001",
+            order_id="ORD-BUY-USD1",
+            date_str="15-02-2026",
+            time="09:00",
+        ),
+        # Connectivity fee (no ISIN, no Order ID).
+        account_row(
+            description="Comisión de conectividad con el mercado (XETRA) 2025",
+            currency="EUR",
+            amount=-2.5,
+            date_str="10-02-2026",
+            time="08:00",
+        ),
+        # Direct EUR buy.
+        account_row(
+            description="Costes de transacción y/o externos de DEGIRO",
+            currency="EUR",
+            amount=-1.0,
+            isin="IE0000000099",
+            order_id="ORD-BUY-EUR",
+            date_str="01-02-2026",
+            time="08:00",
+        ),
+        account_row(
+            description="Compra 10 Fake EUR ETF@10 EUR (IE0000000099)",
+            currency="EUR",
+            amount=-100.0,
+            isin="IE0000000099",
+            order_id="ORD-BUY-EUR",
+            date_str="01-02-2026",
+            time="08:00",
+        ),
+    ]
+
+
+@pytest.fixture(scope="module")
+def parsed(tmp_path_factory: pytest.TempPathFactory) -> ParsedAccount:
+    """
+    Parse the sample XLSX once per module and reuse the result.
+
+    Args:
+        tmp_path_factory: Factory of temporary directories shared by the
+            session.
+
+    Returns:
+        Operations of the sample, from ``parse_account_xlsx``, and the
+        total of its connectivity fees.
+    """
+
+    path = tmp_path_factory.mktemp(basename="account") / "Account.xlsx"
+    write_account_xlsx(path=path, rows=sample_rows())
+
+    statement = parse_account_xlsx(path=path)
+
+    return statement.operations, connectivity_total(statement=statement)

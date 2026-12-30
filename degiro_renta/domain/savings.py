@@ -9,7 +9,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 # Own modules
-from degiro_renta.domain.money import ZERO
+from degiro_renta.constants.money import ZERO
 
 
 class BalanceKind(StrEnum):

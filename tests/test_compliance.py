@@ -14,63 +14,23 @@ from decimal import Decimal
 from typing import Final
 
 # Own modules
-from degiro_renta import build_report_data, calculate_fifo, print_report
+from degiro_renta import build_report_data, calculate_fifo
 from degiro_renta.calculation.double_taxation import calculate_foreign_credit
 from degiro_renta.calculation.savings_base import integrate_savings_base
-from degiro_renta.calculation.wash_sale import detect_wash_sales
 from degiro_renta.domain.income import DividendIncome
-from degiro_renta.domain.operations import Operation, OperationType, UnvaluedOperation
-from degiro_renta.domain.report import ReportData
+from degiro_renta.domain.operations import UnvaluedOperation
 from degiro_renta.domain.savings import BalanceKind, LossCarryforward
-from tests.conftest import make_console, make_sale, make_statement, table_rows
+from tests.conftest import (
+    make_buy,
+    make_sale,
+    make_sell,
+    make_statement,
+    render_report,
+    table_rows,
+    wash_sales_of,
+)
 
 ETP_ISIN: Final[str] = "XS2940466316"
-
-
-def op(
-    day: date, isin: str, operation_type: OperationType, quantity: int, amount: str
-) -> Operation:
-    """
-    Build an operation with no fees for the compliance scenarios.
-
-    Args:
-        day: Date of the operation.
-        isin: ISIN identifier.
-        operation_type: Buy or sell.
-        quantity: Units bought or sold.
-        amount: Consideration in EUR, signed, in decimal notation.
-
-    Returns:
-        The operation, dated at 10:00 and with no fees.
-    """
-
-    return Operation(
-        date=day,
-        time="10:00",
-        isin=isin,
-        product="TEST",
-        operation_type=operation_type,
-        quantity=quantity,
-        amount_eur=Decimal(amount),
-        fee_eur=Decimal(0),
-    )
-
-
-def rendered(report: ReportData) -> str:
-    """
-    Render a report to plain text.
-
-    Args:
-        report: Report data of the exercise to render.
-
-    Returns:
-        Everything the report prints, as plain text.
-    """
-
-    console, buffer = make_console()
-    print_report(report, console=console)
-
-    return buffer.getvalue()
 
 
 class TestCompliance:
@@ -100,36 +60,36 @@ class TestCompliance:
         pending = (
             LossCarryforward(
                 origin_year=2021,
-                amount_eur=Decimal("700"),
+                amount_eur=Decimal(value="700"),
                 expires_after=2025,
                 kind=BalanceKind.GAINS,
             ),
             LossCarryforward(
                 origin_year=2021,
-                amount_eur=Decimal("500"),
+                amount_eur=Decimal(value="500"),
                 expires_after=2025,
                 kind=BalanceKind.CAPITAL_INCOME,
             ),
             LossCarryforward(
                 origin_year=2022,
-                amount_eur=Decimal("2100"),
+                amount_eur=Decimal(value="2100"),
                 expires_after=2026,
                 kind=BalanceKind.GAINS,
             ),
         )
 
         savings, left = integrate_savings_base(
-            2025,
-            Decimal("4000"),
-            Decimal(0),
-            debt_income=Decimal("-800"),
+            year=2025,
+            capital_gains=Decimal(value="4000"),
+            dividend_income=Decimal(value=0),
+            debt_income=Decimal(value="-800"),
             pending=pending,
         )
 
-        assert savings.capital_income_offset == Decimal("800")
-        assert savings.prior_gains_losses_applied == Decimal("2800")
-        assert savings.prior_capital_income_applied == Decimal("200.00")
-        assert savings.total == Decimal("200.00")
+        assert savings.capital_income_offset == Decimal(value="800")
+        assert savings.prior_gains_losses_applied == Decimal(value="2800")
+        assert savings.prior_capital_income_applied == Decimal(value="200.00")
+        assert savings.total == Decimal(value="200.00")
         assert left == ()
 
     def test_earlier_losses_offset_capital_income_within_25_percent(self) -> None:
@@ -146,8 +106,8 @@ class TestCompliance:
 
         sales = [
             make_sale(
-                2024,
-                "-1000.00",
+                year=2024,
+                gain_loss="-1000.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -157,20 +117,20 @@ class TestCompliance:
             )
         ]
         dividend = DividendIncome(
-            date=date(2025, 6, 1),
+            date=date(year=2025, month=6, day=1),
             isin="ES0000000009",
             product="B",
-            gross_eur=Decimal("400"),
-            withholding_eur=Decimal("76"),
+            gross_eur=Decimal(value="400"),
+            withholding_eur=Decimal(value="76"),
             domestic=True,
         )
 
         report = build_report_data(
-            sales, make_statement(dividends=[dividend]), year=2025
+            sales=sales, statement=make_statement(dividends=[dividend]), year=2025
         )
 
-        assert report.savings_base.total == Decimal("300.00")
-        assert report.loss_carryforward[0].amount_eur == Decimal("900.00")
+        assert report.savings_base.total == Decimal(value="300.00")
+        assert report.loss_carryforward[0].amount_eur == Decimal(value="900.00")
 
     def test_the_25_percent_limit_is_shared_with_the_year_loss(self) -> None:
         """
@@ -185,21 +145,23 @@ class TestCompliance:
         """
 
         savings, left = integrate_savings_base(
-            2025,
-            Decimal("-50"),
-            Decimal("100"),
+            year=2025,
+            capital_gains=Decimal(value="-50"),
+            dividend_income=Decimal(value="100"),
             pending=(
                 LossCarryforward(
-                    origin_year=2024, amount_eur=Decimal("1000"), expires_after=2028
+                    origin_year=2024,
+                    amount_eur=Decimal(value="1000"),
+                    expires_after=2028,
                 ),
             ),
         )
 
-        assert savings.total == Decimal("75.00")
-        assert savings.prior_gains_losses_applied == Decimal(0)
+        assert savings.total == Decimal(value="75.00")
+        assert savings.prior_gains_losses_applied == Decimal(value=0)
         assert sorted(entry.amount_eur for entry in left) == [
-            Decimal("25.00"),
-            Decimal("1000"),
+            Decimal(value="25.00"),
+            Decimal(value="1000"),
         ]
 
     def test_the_savings_base_table_adds_up(self) -> None:
@@ -217,8 +179,8 @@ class TestCompliance:
 
         sales = [
             make_sale(
-                2024,
-                "-1000.00",
+                year=2024,
+                gain_loss="-1000.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -227,8 +189,8 @@ class TestCompliance:
                 acquisition_cost="1000.00",
             ),
             make_sale(
-                2025,
-                "1500.00",
+                year=2025,
+                gain_loss="1500.00",
                 month=3,
                 day=1,
                 isin="IE0000000002",
@@ -238,9 +200,11 @@ class TestCompliance:
             ),
         ]
 
-        out = rendered(build_report_data(sales, make_statement(), year=2025))
+        out = render_report(
+            data=build_report_data(sales=sales, statement=make_statement(), year=2025)
+        )
 
-        rows = table_rows(out)
+        rows = table_rows(out=out)
 
         assert rows["Ganancias y pérdidas patrimoniales del ejercicio"] == "1500.00"
         assert rows["Pérdidas patrimoniales de ejercicios anteriores (art. 49)"] == (
@@ -261,8 +225,8 @@ class TestCompliance:
 
         sales = [
             make_sale(
-                2026,
-                "10.00",
+                year=2026,
+                gain_loss="10.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -273,17 +237,17 @@ class TestCompliance:
         ]
         unvalued = (
             UnvaluedOperation(
-                date=date(2025, 3, 1),
+                date=date(year=2025, month=3, day=1),
                 isin="US0000000001",
                 description="Compra 10",
-                amount=Decimal("-100"),
+                amount=Decimal(value="-100"),
                 currency="USD",
             ),
         )
 
         report = build_report_data(
-            sales,
-            make_statement(unvalued_operations=unvalued),
+            sales=sales,
+            statement=make_statement(unvalued_operations=unvalued),
             year=2026,
         )
 
@@ -300,19 +264,23 @@ class TestCompliance:
         """
 
         dividend = DividendIncome(
-            date=date(2026, 6, 1),
+            date=date(year=2026, month=6, day=1),
             isin="DE0000000011",
             product="QUX AG",
-            gross_eur=Decimal("100"),
-            withholding_eur=Decimal("26.375"),
+            gross_eur=Decimal(value="100"),
+            withholding_eur=Decimal(value="26.375"),
             domestic=False,
         )
 
-        credit = calculate_foreign_credit([dividend], Decimal("950"), Decimal("5000"))
+        credit = calculate_foreign_credit(
+            dividends=[dividend],
+            quota=Decimal(value="950"),
+            savings_total=Decimal(value="5000"),
+        )
 
-        assert credit.creditable == Decimal("15.00")
-        assert credit.deduction == Decimal("15.00")
-        assert credit.excess == Decimal("11.38")
+        assert credit.creditable == Decimal(value="15.00")
+        assert credit.deduction == Decimal(value="15.00")
+        assert credit.excess == Decimal(value="11.38")
         assert credit.unverified_countries == ("DE",)
 
     def test_the_average_rate_is_expressed_with_two_decimals(self) -> None:
@@ -331,19 +299,23 @@ class TestCompliance:
         """
 
         dividend = DividendIncome(
-            date=date(2026, 6, 1),
+            date=date(year=2026, month=6, day=1),
             isin="US0000000011",
             product="BAZ INC",
-            gross_eur=Decimal("1000"),
-            withholding_eur=Decimal("150"),
+            gross_eur=Decimal(value="1000"),
+            withholding_eur=Decimal(value="150"),
             domestic=False,
         )
 
-        credit = calculate_foreign_credit([dividend], Decimal("1000"), Decimal("10300"))
+        credit = calculate_foreign_credit(
+            dividends=[dividend],
+            quota=Decimal(value="1000"),
+            savings_total=Decimal(value="10300"),
+        )
 
-        assert credit.creditable == Decimal("150.00")
-        assert credit.deduction == Decimal("97.00")
-        assert credit.unused_limit == Decimal("53.00")
+        assert credit.creditable == Decimal(value="150.00")
+        assert credit.deduction == Decimal(value="97.00")
+        assert credit.unused_limit == Decimal(value="53.00")
         assert credit.unverified_countries == ()
 
     def test_a_debt_security_goes_to_capital_income(self) -> None:
@@ -360,24 +332,38 @@ class TestCompliance:
         """
 
         operations = [
-            op(date(2026, 1, 10), ETP_ISIN, OperationType.BUY, 10, "-1000"),
-            op(date(2026, 6, 10), ETP_ISIN, OperationType.SELL, 10, "1500"),
+            make_buy(
+                day=date(year=2026, month=1, day=10),
+                quantity=10,
+                amount="-1000",
+                isin=ETP_ISIN,
+            ),
+            make_sell(
+                day=date(year=2026, month=6, day=10),
+                quantity=10,
+                amount="1500",
+                isin=ETP_ISIN,
+            ),
         ]
-        sales, _ = calculate_fifo(operations)
+        sales, _ = calculate_fifo(operations=operations)
 
-        report = build_report_data(sales, make_statement(operations=operations))
+        report = build_report_data(
+            sales=sales, statement=make_statement(operations=operations)
+        )
 
-        assert report.savings_base.capital_gains == Decimal(0)
-        assert report.savings_base.debt_income == Decimal("500")
-        assert report.savings_base.total == Decimal("500")
+        assert report.savings_base.capital_gains == Decimal(value=0)
+        assert report.savings_base.debt_income == Decimal(value="500")
+        assert report.savings_base.total == Decimal(value="500")
         assert report.sales == ()
         assert len(report.debt_sales) == 1
 
-        out = " ".join(rendered(report).split())
+        out = " ".join(render_report(data=report).split())
 
         assert "Transmisión de activos financieros (art. 25.2.b LIRPF)" in out
         box_line = next(
-            line for line in rendered(report).splitlines() if "│ 0031 " in line
+            line
+            for line in render_report(data=report).splitlines()
+            if "│ 0031 " in line
         )
         assert "500.00" in box_line
 
@@ -394,19 +380,41 @@ class TestCompliance:
         """
 
         operations = [
-            op(date(2026, 1, 10), ETP_ISIN, OperationType.BUY, 10, "-2000"),
-            op(date(2026, 6, 10), ETP_ISIN, OperationType.SELL, 10, "1000"),
-            op(date(2026, 1, 10), "IE0000000001", OperationType.BUY, 10, "-1000"),
-            op(date(2026, 6, 10), "IE0000000001", OperationType.SELL, 10, "3000"),
+            make_buy(
+                day=date(year=2026, month=1, day=10),
+                quantity=10,
+                amount="-2000",
+                isin=ETP_ISIN,
+            ),
+            make_sell(
+                day=date(year=2026, month=6, day=10),
+                quantity=10,
+                amount="1000",
+                isin=ETP_ISIN,
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=10),
+                quantity=10,
+                amount="-1000",
+                isin="IE0000000001",
+            ),
+            make_sell(
+                day=date(year=2026, month=6, day=10),
+                quantity=10,
+                amount="3000",
+                isin="IE0000000001",
+            ),
         ]
         operations.sort(key=lambda item: item.date)
-        sales, _ = calculate_fifo(operations)
+        sales, _ = calculate_fifo(operations=operations)
 
-        report = build_report_data(sales, make_statement(operations=operations))
+        report = build_report_data(
+            sales=sales, statement=make_statement(operations=operations)
+        )
 
-        assert report.savings_base.total == Decimal("1500.00")
+        assert report.savings_base.total == Decimal(value="1500.00")
         assert report.loss_carryforward[0].kind is BalanceKind.CAPITAL_INCOME
-        assert report.loss_carryforward[0].amount_eur == Decimal("500.00")
+        assert report.loss_carryforward[0].amount_eur == Decimal(value="500.00")
 
     def test_a_deferred_loss_is_released_by_the_units_of_a_definitive_sale(
         self,
@@ -428,23 +436,51 @@ class TestCompliance:
 
         isin = "ES0000000001"
         operations = [
-            op(date(2025, 1, 10), isin, OperationType.BUY, 100, "-1000"),
-            op(date(2026, 3, 1), isin, OperationType.BUY, 50, "-600"),
-            op(date(2026, 4, 1), isin, OperationType.SELL, 50, "400"),
-            op(date(2026, 4, 20), isin, OperationType.BUY, 50, "-400"),
-            op(date(2026, 9, 1), isin, OperationType.SELL, 50, "500"),
-            op(date(2026, 12, 1), isin, OperationType.SELL, 100, "1000"),
+            make_buy(
+                day=date(year=2025, month=1, day=10),
+                quantity=100,
+                amount="-1000",
+                isin=isin,
+            ),
+            make_buy(
+                day=date(year=2026, month=3, day=1),
+                quantity=50,
+                amount="-600",
+                isin=isin,
+            ),
+            make_sell(
+                day=date(year=2026, month=4, day=1),
+                quantity=50,
+                amount="400",
+                isin=isin,
+            ),
+            make_buy(
+                day=date(year=2026, month=4, day=20),
+                quantity=50,
+                amount="-400",
+                isin=isin,
+            ),
+            make_sell(
+                day=date(year=2026, month=9, day=1),
+                quantity=50,
+                amount="500",
+                isin=isin,
+            ),
+            make_sell(
+                day=date(year=2026, month=12, day=1),
+                quantity=100,
+                amount="1000",
+                isin=isin,
+            ),
         ]
-        sales, _ = calculate_fifo(operations)
-
-        result = detect_wash_sales(sales, operations)
+        result = wash_sales_of(operations=operations)
 
         assert len(result.deferrals) == 1
-        assert result.deferrals[0].deferred_eur == Decimal("-100.00")
+        assert result.deferrals[0].deferred_eur == Decimal(value="-100.00")
         assert [release.release_date for release in result.releases] == [
-            date(2026, 9, 1)
+            date(year=2026, month=9, day=1)
         ]
-        assert result.releases[0].released_eur == Decimal("-100.00")
+        assert result.releases[0].released_eur == Decimal(value="-100.00")
         assert result.pending == ()
 
     def test_a_sale_with_a_repurchase_frees_only_its_definitive_units(self) -> None:
@@ -462,20 +498,47 @@ class TestCompliance:
 
         isin = "ES0000000001"
         operations = [
-            op(date(2026, 1, 1), isin, OperationType.BUY, 10, "-100"),
-            op(date(2026, 1, 15), isin, OperationType.BUY, 10, "-100"),
-            op(date(2026, 1, 20), isin, OperationType.SELL, 10, "50"),
-            op(date(2026, 2, 1), isin, OperationType.BUY, 10, "-60"),
-            op(date(2026, 6, 1), isin, OperationType.BUY, 5, "-50"),
-            op(date(2026, 6, 10), isin, OperationType.SELL, 25, "250"),
-            op(date(2026, 7, 1), isin, OperationType.BUY, 5, "-50"),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=10,
+                amount="-100",
+                isin=isin,
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=15),
+                quantity=10,
+                amount="-100",
+                isin=isin,
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=20),
+                quantity=10,
+                amount="50",
+                isin=isin,
+            ),
+            make_buy(
+                day=date(year=2026, month=2, day=1),
+                quantity=10,
+                amount="-60",
+                isin=isin,
+            ),
+            make_buy(
+                day=date(year=2026, month=6, day=1), quantity=5, amount="-50", isin=isin
+            ),
+            make_sell(
+                day=date(year=2026, month=6, day=10),
+                quantity=25,
+                amount="250",
+                isin=isin,
+            ),
+            make_buy(
+                day=date(year=2026, month=7, day=1), quantity=5, amount="-50", isin=isin
+            ),
         ]
-        sales, _ = calculate_fifo(operations)
+        result = wash_sales_of(operations=operations)
 
-        result = detect_wash_sales(sales, operations)
-
-        assert result.deferrals[0].deferred_eur == Decimal("-50.00")
+        assert result.deferrals[0].deferred_eur == Decimal(value="-50.00")
         assert [(r.release_date, r.units) for r in result.releases] == [
-            (date(2026, 6, 10), 10)
+            (date(year=2026, month=6, day=10), 10)
         ]
-        assert result.releases[0].released_eur == Decimal("-50.00")
+        assert result.releases[0].released_eur == Decimal(value="-50.00")

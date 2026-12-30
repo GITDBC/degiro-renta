@@ -2,14 +2,10 @@
 Report sections for the dividends, the credit interest and the other
 amounts credited to the account, and the note that asks the user to
 qualify the latter.
-
-Attributes:
-    OTHER_INCOME_CATEGORY: Heading the note about the amounts credited
-        is listed under.
 """
 
 # Standard libraries
-from typing import Final
+from decimal import Decimal
 
 # 3pps
 from rich.console import Console
@@ -17,11 +13,12 @@ from rich.text import Text
 
 # Own modules
 from degiro_renta.calculation.dividends import total_dividend_income
+from degiro_renta.constants.money import ZERO
+from degiro_renta.constants.report import OTHER_INCOME_CATEGORY
+from degiro_renta.constants.tax_return import BOX_MODEL_NOTE
 from degiro_renta.domain.income import DividendIncome
-from degiro_renta.domain.money import ZERO
 from degiro_renta.domain.report import ReportData
 from degiro_renta.reporting.helpers import (
-    BOX_MODEL_NOTE,
     Notice,
     bold_text,
     boxes_table,
@@ -29,41 +26,8 @@ from degiro_renta.reporting.helpers import (
     format_decimal,
     new_table,
     print_section,
+    signed_amount,
 )
-
-OTHER_INCOME_CATEGORY: Final[str] = "Otros importes abonados"
-
-
-def _dividend_amounts(
-    dividend: DividendIncome, *, with_foreign: bool
-) -> list[str | Text]:
-    """
-    Give the amounts of one dividend in the columns of the table: the
-    gross amount, the Spanish withholding, the foreign one when the
-    table has that column, and the net amount.
-
-    Args:
-        dividend: Dividend collected.
-        with_foreign: Whether the table has a column for the foreign
-            withholdings.
-
-    Returns:
-        The formatted amounts, in the order of the columns.
-    """
-
-    domestic = dividend.withholding_eur if dividend.domestic else ZERO
-    foreign = ZERO if dividend.domestic else dividend.withholding_eur
-    cells: list[str | Text] = [
-        format_decimal(dividend.gross_eur),
-        format_decimal(domestic),
-    ]
-
-    if with_foreign:
-        cells.append(format_decimal(foreign))
-
-    cells.append(format_decimal(dividend.net_eur))
-
-    return cells
 
 
 def render_dividends(console: Console, data: ReportData) -> None:
@@ -86,57 +50,61 @@ def render_dividends(console: Console, data: ReportData) -> None:
     """
 
     if not data.dividends:
-        print_section(console, "Dividendos cobrados")
+        print_section(console=console, title="Dividendos cobrados")
         console.print("[dim]Sin dividendos en el ejercicio.[/dim]")
         return
 
-    print_section(console, "Dividendos cobrados", f"Apartado B. {BOX_MODEL_NOTE}")
+    print_section(
+        console=console,
+        title="Dividendos cobrados",
+        caption=f"Apartado B. {BOX_MODEL_NOTE}",
+    )
 
     with_foreign = data.foreign_withholdings > 0
     table = new_table()
-    table.add_column("Fecha", no_wrap=True)
-    table.add_column("ISIN")
-    table.add_column("Producto", overflow="fold")
-    table.add_column("Bruto\n[dim]casilla 0029[/dim]", justify="right")
-    table.add_column("Retención española\n[dim]casilla 0597[/dim]", justify="right")
+    table.add_column(header="Fecha", no_wrap=True)
+    table.add_column(header="ISIN")
+    table.add_column(header="Producto", overflow="fold")
+    table.add_column(header="Bruto\n[dim]casilla 0029[/dim]", justify="right")
+    table.add_column(
+        header="Retención española\n[dim]casilla 0597[/dim]", justify="right"
+    )
 
     if with_foreign:
         table.add_column(
-            "Retención extranjera\n[dim]deducción art. 80[/dim]", justify="right"
+            header="Retención extranjera\n[dim]deducción art. 80[/dim]", justify="right"
         )
 
-    table.add_column("Neto", justify="right")
+    table.add_column(header="Neto", justify="right")
 
     for dividend in data.dividends:
         table.add_row(
-            format_date(dividend.date),
+            format_date(value=dividend.date),
             dividend.isin,
             dividend.product,
-            *_dividend_amounts(dividend, with_foreign=with_foreign),
+            *_dividend_amounts(dividend=dividend, with_foreign=with_foreign),
         )
 
-    gross = total_dividend_income(data.dividends)
+    gross = total_dividend_income(dividends=data.dividends)
     withheld = data.domestic_withholdings + data.foreign_withholdings
-    totals = [gross, data.domestic_withholdings]
+    totals: list[Text] = [
+        signed_amount(value=gross, bold=True),
+        _withholding_amount(value=data.domestic_withholdings, bold=True),
+    ]
 
     if with_foreign:
-        totals.append(data.foreign_withholdings)
+        totals.append(_withholding_amount(value=data.foreign_withholdings, bold=True))
 
-    totals.append(gross - withheld)
+    totals.append(signed_amount(value=gross - withheld, bold=True))
 
     table.add_section()
-    table.add_row(
-        "",
-        "",
-        bold_text("TOTAL"),
-        *(bold_text(format_decimal(amount)) for amount in totals),
-    )
+    table.add_row("", "", bold_text(text="TOTAL"), *totals)
 
     console.print(table)
 
-    if data.foreign_withholdings > 0:
+    if with_foreign:
         console.print(
-            f"[yellow]{format_decimal(data.foreign_withholdings)} EUR de "
+            f"[yellow]{format_decimal(value=data.foreign_withholdings)} EUR de "
             f"retención extranjera: no es pago a cuenta, no se resta de la "
             f"cuota. Va a la deducción por doble imposición internacional "
             f"(art. 80 LIRPF), limitada al menor de la retención soportada, el "
@@ -164,15 +132,15 @@ def render_interest_income(console: Console, data: ReportData) -> None:
         return
 
     print_section(
-        console,
-        "Intereses de la cuenta",
-        "Rendimientos del capital mobiliario (art. 25.2 LIRPF), integrados en "
+        console=console,
+        title="Intereses de la cuenta",
+        caption="Rendimientos del capital mobiliario (art. 25.2 LIRPF), integrados en "
         "la base del ahorro junto con los dividendos",
     )
     console.print(f"[dim]Apartado B. {BOX_MODEL_NOTE}[/dim]")
     console.print(
         boxes_table(
-            [
+            rows=[
                 (
                     "0027",
                     "Intereses de cuentas, depósitos y activos financieros en general",
@@ -203,16 +171,18 @@ def render_other_income(console: Console, data: ReportData) -> None:
     if not data.other_income:
         return
 
-    print_section(console, "Otros importes abonados")
+    print_section(console=console, title="Otros importes abonados")
 
     table = new_table()
-    table.add_column("Fecha")
-    table.add_column("Concepto", max_width=48, overflow="ellipsis")
-    table.add_column("EUR", justify="right")
+    table.add_column(header="Fecha")
+    table.add_column(header="Concepto", max_width=48, overflow="ellipsis")
+    table.add_column(header="EUR", justify="right")
 
     for item in data.other_income:
         table.add_row(
-            format_date(item.date), item.description, format_decimal(item.amount_eur)
+            format_date(value=item.date),
+            item.description,
+            format_decimal(value=item.amount_eur),
         )
 
     console.print(table)
@@ -244,3 +214,54 @@ def other_income_notices(data: ReportData) -> list[Notice]:
             category=OTHER_INCOME_CATEGORY,
         )
     ]
+
+
+def _dividend_amounts(dividend: DividendIncome, *, with_foreign: bool) -> list[Text]:
+    """
+    Give the amounts of one dividend in the columns of the table: the
+    gross amount, the Spanish withholding, the foreign one when the
+    table has that column, and the net amount.
+
+    Args:
+        dividend: Dividend collected.
+        with_foreign: Whether the table has a column for the foreign
+            withholdings.
+
+    Returns:
+        The formatted amounts, in the order of the columns.
+    """
+
+    domestic = dividend.withholding_eur if dividend.domestic else ZERO
+    foreign = ZERO if dividend.domestic else dividend.withholding_eur
+    cells = [
+        signed_amount(value=dividend.gross_eur),
+        _withholding_amount(value=domestic),
+    ]
+
+    if with_foreign:
+        cells.append(_withholding_amount(value=foreign))
+
+    cells.append(signed_amount(value=dividend.net_eur))
+
+    return cells
+
+
+def _withholding_amount(value: Decimal, *, bold: bool = False) -> Text:
+    """
+    Format a withholding, in red when there is one, since it is tax
+    taken from the dividend.
+
+    Args:
+        value: Withholding, as a positive amount.
+        bold: Whether to add bold to the color.
+
+    Returns:
+        The amount in red, or without color when it is zero.
+    """
+
+    color = "red" if value > 0 else ""
+
+    return Text(
+        text=format_decimal(value=value),
+        style=f"bold {color}".strip() if bold else color,
+    )

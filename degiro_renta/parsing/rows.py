@@ -3,14 +3,6 @@ Reading of the account-statement sheet into normalized rows, classified
 by what they mean fiscally.
 
 Attributes:
-    ACCOUNT_SHEET_NAME: Worksheet holding the Degiro account statement
-        inside Account.xlsx.
-    MIN_ROW_LEN: Number of columns a data row needs, one past the
-        largest column index read unconditionally. Shorter rows are
-        truncated or malformed and are skipped.
-    CASH_INCOME_KINDS: Kinds of row filed by what they mean whether or
-        not they carry an ISIN or an order ID, since no group of rows
-        reads them.
     GroupKey: Key of the rows that belong together, the order ID or
         ``(date, time, ISIN)`` for the rows Degiro gives no order ID,
         such as dividends.
@@ -29,37 +21,29 @@ from typing import Final, TypedDict
 import polars as pl
 
 # Own modules
-from degiro_renta.domain.income import OtherIncome
-from degiro_renta.domain.money import EUR
-from degiro_renta.domain.statement import StatementRowKind, UnclassifiedRow
-from degiro_renta.parsing.columns import (
+from degiro_renta.constants.money import EUR
+from degiro_renta.constants.statement import (
+    ACCOUNT_SHEET_NAME,
     BALANCE_COL,
     BALANCE_CURRENCY_COL,
+    CASH_INCOME_KINDS,
     CURRENCY_COL,
     DATE_COL,
     DESCRIPTION_COL,
     ISIN_COL,
+    MIN_ROW_LEN,
     ORDER_ID_COL,
     PRODUCT_COL,
     TIME_COL,
     VARIATION_COL,
 )
+from degiro_renta.domain.income import OtherIncome
+from degiro_renta.domain.statement import StatementRowKind, UnclassifiedRow
 from degiro_renta.parsing.descriptions import classify_description, is_sweep_row
 from degiro_renta.parsing.values import amount_to_decimal, parse_date
 
-_LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
+_LOGGER: Final[logging.Logger] = logging.getLogger(name=__name__)
 
-ACCOUNT_SHEET_NAME: Final[str] = "Estado de cuenta"
-
-MIN_ROW_LEN: Final[int] = VARIATION_COL + 1
-
-CASH_INCOME_KINDS: Final[frozenset[StatementRowKind]] = frozenset(
-    {
-        StatementRowKind.INTEREST,
-        StatementRowKind.FEE_REFUND,
-        StatementRowKind.OTHER_INCOME,
-    }
-)
 
 type GroupKey = str | tuple[str, str, str]
 
@@ -194,7 +178,7 @@ def merge_continuation_rows(rows: list[list[str]]) -> list[list[str]]:
     merged: list[list[str]] = []
 
     for row in rows:
-        if merged and is_continuation_row(row):
+        if merged and is_continuation_row(row=row):
             previous = merged[-1]
             tail = row[DESCRIPTION_COL].strip()
             previous[DESCRIPTION_COL] = f"{previous[DESCRIPTION_COL].rstrip()} {tail}"
@@ -221,39 +205,17 @@ def read_account_rows(path: Path) -> list[list[str]]:
     """
 
     frame = pl.read_excel(
-        path,
+        source=path,
         sheet_name=ACCOUNT_SHEET_NAME,
         infer_schema_length=0,
     )
 
     rows = [
-        ["" if cell is None else str(cell) for cell in row] for row in frame.iter_rows()
+        ["" if cell is None else str(object=cell) for cell in row]
+        for row in frame.iter_rows()
     ]
 
-    return merge_continuation_rows(rows)
-
-
-def to_account_row(row: list[str], variation: Decimal) -> AccountRow:
-    """
-    Turn a raw cell list into a normalized row.
-
-    Args:
-        row: Raw account-statement row, as the text of its cells.
-        variation: Exact amount of the row, already converted.
-
-    Returns:
-        The normalized row.
-    """
-
-    return AccountRow(
-        date=row[DATE_COL],
-        time=row[TIME_COL],
-        isin=row[ISIN_COL],
-        product=row[PRODUCT_COL] if len(row) > PRODUCT_COL else "",
-        description=row[DESCRIPTION_COL],
-        variation=variation,
-        currency=row[CURRENCY_COL],
-    )
+    return merge_continuation_rows(rows=rows)
 
 
 def collect_loose_row(
@@ -281,15 +243,17 @@ def collect_loose_row(
     if kind is StatementRowKind.CURRENCY_EXCHANGE:
         into.loose_exchanges.append(entry)
     elif kind is StatementRowKind.INTEREST:
-        into.interest_entries.append((parse_date(entry["date"]), entry["variation"]))
+        into.interest_entries.append(
+            (parse_date(text=entry["date"]), entry["variation"])
+        )
     elif kind is StatementRowKind.FEE_REFUND:
         into.fee_refunds.append(
-            (parse_date(entry["date"]), entry["variation"], entry["description"])
+            (parse_date(text=entry["date"]), entry["variation"], entry["description"])
         )
     elif kind is StatementRowKind.OTHER_INCOME:
         into.other_income.append(
             OtherIncome(
-                date=parse_date(entry["date"]),
+                date=parse_date(text=entry["date"]),
                 description=entry["description"],
                 amount_eur=entry["variation"],
             )
@@ -298,14 +262,7 @@ def collect_loose_row(
         # A fee or an unknown description with nothing to attach it to.
         # Reported rather than dropped, since it is the only signal that
         # the statement carries something this parser does not model.
-        into.unclassified.append(
-            UnclassifiedRow(
-                date=entry["date"],
-                description=entry["description"],
-                amount=entry["variation"],
-                currency=entry["currency"],
-            )
-        )
+        into.unclassified.append(_unclassified_row(entry=entry))
 
 
 def parse_account_row(row: list[str]) -> AccountRow | None:
@@ -332,7 +289,7 @@ def parse_account_row(row: list[str]) -> AccountRow | None:
         return None
 
     try:
-        variation = amount_to_decimal(row[VARIATION_COL])
+        variation = amount_to_decimal(text=row[VARIATION_COL])
 
     except ValueError:
         _LOGGER.warning(
@@ -342,31 +299,15 @@ def parse_account_row(row: list[str]) -> AccountRow | None:
         )
         return None
 
-    return to_account_row(row, variation)
-
-
-def _latest_date(current: date | None, text: str) -> date | None:
-    """
-    Keep the most recent date seen so far.
-
-    A row whose date cannot be read leaves it as it was. The rows that
-    need their date raise on their own, and a cash movement does not.
-
-    Args:
-        current: Most recent date seen so far, if any.
-        text: Date of the row being read, as written in the statement.
-
-    Returns:
-        The later of both dates.
-    """
-
-    try:
-        day = parse_date(text)
-
-    except ValueError:
-        return current
-
-    return day if current is None else max(day, current)
+    return AccountRow(
+        date=row[DATE_COL],
+        time=row[TIME_COL],
+        isin=row[ISIN_COL],
+        product=row[PRODUCT_COL],
+        description=row[DESCRIPTION_COL],
+        variation=variation,
+        currency=row[CURRENCY_COL],
+    )
 
 
 def euro_balance(row: list[str]) -> tuple[date, Decimal] | None:
@@ -387,7 +328,7 @@ def euro_balance(row: list[str]) -> tuple[date, Decimal] | None:
         return None
 
     try:
-        return parse_date(row[DATE_COL]), Decimal(row[BALANCE_COL])
+        return parse_date(text=row[DATE_COL]), Decimal(value=row[BALANCE_COL])
 
     except (ValueError, InvalidOperation):
         return None
@@ -409,33 +350,39 @@ def read_statement_rows(path: Path) -> StatementRows:
 
     collected = StatementRows()
 
-    for row in read_account_rows(path):
-        entry = parse_account_row(row)
+    for row in read_account_rows(path=path):
+        entry = parse_account_row(row=row)
         if entry is None:
             continue
 
-        kind = classify_description(entry["description"])
+        kind = classify_description(description=entry["description"])
 
-        collected.last_date = _latest_date(collected.last_date, entry["date"])
+        collected.last_date = _latest_date(
+            current=collected.last_date, text=entry["date"]
+        )
 
-        balance = None if is_sweep_row(entry["description"]) else euro_balance(row)
+        balance = (
+            None
+            if is_sweep_row(description=entry["description"])
+            else euro_balance(row=row)
+        )
         if balance is not None:
             collected.cash_balances.append(balance)
 
         if kind is StatementRowKind.CONNECTIVITY_FEE:
             collected.connectivity_entries.append(
-                (parse_date(entry["date"]), abs(entry["variation"]))
+                (parse_date(text=entry["date"]), abs(entry["variation"]))
             )
             continue
 
-        key = order_group_key(row)
+        key = order_group_key(row=row)
         if key is None or kind in CASH_INCOME_KINDS:
             # Interest, fee refunds and other income are filed by what
             # they mean even when Degiro writes an ISIN or an order ID
             # on the row. A group only yields operations, fees,
             # exchanges, dividends and withholdings, so inside one they
             # would be lost without a warning.
-            collect_loose_row(entry, kind, collected)
+            collect_loose_row(entry=entry, kind=kind, into=collected)
             continue
 
         if kind is StatementRowKind.UNKNOWN:
@@ -443,15 +390,51 @@ def read_statement_rows(path: Path) -> StatementRows:
             # operations, fees, exchanges, dividends and withholdings.
             # An unknown description inside one is used by nothing, so
             # it is reported like any other.
-            collected.unclassified.append(
-                UnclassifiedRow(
-                    date=entry["date"],
-                    description=entry["description"],
-                    amount=entry["variation"],
-                    currency=entry["currency"],
-                )
-            )
+            collected.unclassified.append(_unclassified_row(entry=entry))
 
         collected.groups[key].append(entry)
 
     return collected
+
+
+def _unclassified_row(entry: AccountRow) -> UnclassifiedRow:
+    """
+    Keep a row that no fiscal concept reads, so it can be reported.
+
+    Args:
+        entry: Normalized row.
+
+    Returns:
+        The row with its date, description, amount and currency.
+    """
+
+    return UnclassifiedRow(
+        date=entry["date"],
+        description=entry["description"],
+        amount=entry["variation"],
+        currency=entry["currency"],
+    )
+
+
+def _latest_date(current: date | None, text: str) -> date | None:
+    """
+    Keep the most recent date seen so far.
+
+    A row whose date cannot be read leaves it as it was. The rows that
+    need their date raise on their own, and a cash movement does not.
+
+    Args:
+        current: Most recent date seen so far, if any.
+        text: Date of the row being read, as written in the statement.
+
+    Returns:
+        The later of both dates.
+    """
+
+    try:
+        day = parse_date(text=text)
+
+    except ValueError:
+        return current
+
+    return day if current is None else max(day, current)

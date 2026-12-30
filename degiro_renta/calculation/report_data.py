@@ -28,10 +28,11 @@ from degiro_renta.calculation.wash_sale import (
     uncovered_windows,
     wash_sale_adjustments,
 )
-from degiro_renta.domain.constants import DEBT_SECURITY_ISINS
+from degiro_renta.constants.classification import DEBT_SECURITY_ISINS
+from degiro_renta.constants.money import ZERO
 from degiro_renta.domain.currency import CurrencyGain
 from degiro_renta.domain.income import DividendIncome
-from degiro_renta.domain.money import ZERO, to_cents
+from degiro_renta.domain.money import to_cents
 from degiro_renta.domain.operations import Sale
 from degiro_renta.domain.report import ReportData
 from degiro_renta.domain.savings import LossCarryforward, SavingsBase
@@ -66,64 +67,97 @@ def activity_years(sales: list[Sale], statement: AccountStatement) -> list[int]:
     return sorted(years)
 
 
-def _sum_entries_of_year(
-    entries: tuple[tuple[date, Decimal], ...], year: int
-) -> Decimal:
+def build_report_data(
+    sales: list[Sale],
+    statement: AccountStatement,
+    year: int | None = None,
+) -> ReportData:
     """
-    Add up the signed entries dated in a given exercise.
+    Compute the fiscal report of one exercise from the whole statement.
+
+    Every exercise from the first one with activity up to the requested
+    one is integrated in order, so negative balances of earlier years
+    reach the requested one under art. 49 LIRPF. The sales must be
+    matched by FIFO over the full history, and the two-month rule runs
+    over it too, because a sale in one exercise depends on purchases
+    made in any earlier one.
 
     Args:
-        entries: Pairs of date and amount.
-        year: Exercise to filter by.
-
-    Returns:
-        Sum of the amounts dated in ``year``, in EUR.
-    """
-
-    return sum((amount for day, amount in entries if day.year == year), ZERO)
-
-
-def _split_interest(
-    entries: tuple[tuple[date, Decimal], ...], year: int
-) -> tuple[Decimal, Decimal]:
-    """
-    Split the interest rows of an exercise into income and expense.
-
-    Args:
-        entries: Pairs of date and signed interest amount.
-        year: Exercise to filter by.
-
-    Returns:
-        Credit interest and debit interest, both positive, in EUR.
-    """
-
-    income = ZERO
-    expense = ZERO
-
-    for day, amount in entries:
-        if day.year != year:
-            continue
-        if amount >= 0:
-            income += amount
-        else:
-            expense += -amount
-
-    return income, expense
-
-
-def _dividends_of_year(statement: AccountStatement, year: int) -> list[DividendIncome]:
-    """
-    Select the dividends of the statement dated in one exercise.
-
-    Args:
+        sales: Sales matched by FIFO, in chronological order.
         statement: Parsed Degiro account statement.
-        year: Exercise to filter by.
+        year: Exercise to report. ``None`` selects the last one with
+            activity.
 
     Returns:
-        Dividends paid in ``year``, in statement order.
+        ``ReportData`` for the exercise, with every field precomputed.
+
+    Raises:
+        ValueError: If the requested exercise has no activity.
     """
 
-    return [dividend for dividend in statement.dividends if dividend.date.year == year]
+    years = activity_years(sales=sales, statement=statement)
+
+    if not years:
+        return _empty_report()
+
+    target = years[-1] if year is None else year
+
+    if target not in years:
+        available = ", ".join(str(object=item) for item in years)
+        error_message = (
+            f"No hay actividad en el ejercicio {target}. Ejercicios disponibles: "
+            f"{available}."
+        )
+        raise ValueError(error_message)
+
+    wash_sale = detect_wash_sales(sales=sales, operations=statement.operations)
+    fx_gains = calculate_currency_gains(conversions=statement.currency_conversions)
+    gains, debt = _split_results_by_block(
+        sales=sales, wash_sale=wash_sale, fx_gains=fx_gains
+    )
+    savings, pending = _integrate_exercises(
+        first=years[0],
+        target=target,
+        gains=_totals_by_year(entries=gains),
+        debt=_totals_by_year(entries=debt),
+        statement=statement,
+    )
+
+    return _build_exercise_report(
+        target=target,
+        sales=sales,
+        statement=statement,
+        wash_sale=wash_sale,
+        fx_gains=fx_gains,
+        savings=savings,
+        pending=pending,
+    )
+
+
+def _empty_report() -> ReportData:
+    """
+    Build the report of a statement with no activity at all.
+
+    Returns:
+        ``ReportData`` with zero aggregates and no exercise.
+    """
+
+    return ReportData(
+        sales=(),
+        dividends=(),
+        savings_base=SavingsBase(
+            capital_gains=ZERO,
+            dividend_income=ZERO,
+            offset_applied=ZERO,
+            carryforward_losses=ZERO,
+            total=ZERO,
+        ),
+        domestic_withholdings=ZERO,
+        irpf_quota=None,
+        quota_to_pay=None,
+        connectivity_fees=ZERO,
+        net_return=None,
+    )
 
 
 def _split_results_by_block(
@@ -156,32 +190,13 @@ def _split_results_by_block(
         target = debt if sale.isin in DEBT_SECURITY_ISINS else gains
         target.append((sale.date, sale.gain_loss))
 
-    for day, isin, amount in wash_sale_adjustments(wash_sale):
+    for day, isin, amount in wash_sale_adjustments(result=wash_sale):
         target = debt if isin in DEBT_SECURITY_ISINS else gains
         target.append((day, amount))
 
     gains.extend((gain.date, gain.gain_eur) for gain in fx_gains)
 
     return gains, debt
-
-
-def _totals_by_year(entries: DatedAmounts) -> dict[int, Decimal]:
-    """
-    Add up dated amounts per calendar year.
-
-    Args:
-        entries: Signed amounts with their dates.
-
-    Returns:
-        Mapping of year to the sum of its amounts.
-    """
-
-    totals: dict[int, Decimal] = defaultdict(lambda: ZERO)
-
-    for day, amount in entries:
-        totals[day.year] += amount
-
-    return totals
 
 
 def _integrate_exercises(  # noqa: PLR0913 - every block art. 49 integrates
@@ -205,92 +220,37 @@ def _integrate_exercises(  # noqa: PLR0913 - every block art. 49 integrates
     Returns:
         The savings base of ``target`` and the negative balances still
         pending after it.
-
-    Raises:
-        ValueError: If ``target`` is earlier than ``first``, so no
-            exercise is integrated.
     """
 
     pending: tuple[LossCarryforward, ...] = ()
-    savings: SavingsBase | None = None
 
-    for current in range(first, target + 1):
-        income, _ = _split_interest(statement.interest_entries, current)
-        savings, pending = integrate_savings_base(
-            current,
-            gains.get(current, ZERO),
-            total_dividend_income(_dividends_of_year(statement, current)),
-            interest_income=income,
-            debt_income=debt.get(current, ZERO),
-            pending=pending,
+    for current in range(first, target):
+        _, pending = _integrate_exercise(
+            year=current, gains=gains, debt=debt, statement=statement, pending=pending
         )
 
-    if savings is None:
-        error_message = f"No se pudo calcular el ejercicio {target}."
-        raise ValueError(error_message)
-
-    return savings, pending
+    return _integrate_exercise(
+        year=target, gains=gains, debt=debt, statement=statement, pending=pending
+    )
 
 
-def build_report_data(
-    sales: list[Sale],
-    statement: AccountStatement,
-    year: int | None = None,
-) -> ReportData:
+def _totals_by_year(entries: DatedAmounts) -> dict[int, Decimal]:
     """
-    Compute the fiscal report of one exercise from the whole statement.
-
-    Every exercise from the first one with activity up to the requested
-    one is integrated in order, so negative balances of earlier years
-    reach the requested one under art. 49 LIRPF. The sales must be
-    matched by FIFO over the full history, and the two-month rule runs
-    over it too, because a sale in one exercise depends on purchases
-    made in any earlier one.
+    Add up dated amounts per calendar year.
 
     Args:
-        sales: Sales matched by FIFO, in chronological order.
-        statement: Parsed Degiro account statement.
-        year: Exercise to report. ``None`` selects the last one with
-            activity.
+        entries: Signed amounts with their dates.
 
     Returns:
-        ``ReportData`` for the exercise, with every field precomputed.
-
-    Raises:
-        ValueError: If the requested exercise has no activity.
+        Mapping of year to the sum of its amounts.
     """
 
-    years = activity_years(sales, statement)
+    totals: dict[int, Decimal] = defaultdict(lambda: ZERO)
 
-    if not years:
-        return _empty_report()
+    for day, amount in entries:
+        totals[day.year] += amount
 
-    target = years[-1] if year is None else year
-
-    if target not in years:
-        available = ", ".join(str(item) for item in years)
-        error_message = (
-            f"No hay actividad en el ejercicio {target}. Ejercicios disponibles: "
-            f"{available}."
-        )
-        raise ValueError(error_message)
-
-    wash_sale = detect_wash_sales(sales, statement.operations)
-    fx_gains = calculate_currency_gains(statement.currency_conversions)
-    gains, debt = _split_results_by_block(sales, wash_sale, fx_gains)
-    savings, pending = _integrate_exercises(
-        years[0], target, _totals_by_year(gains), _totals_by_year(debt), statement
-    )
-
-    return _build_exercise_report(
-        target=target,
-        sales=sales,
-        statement=statement,
-        wash_sale=wash_sale,
-        fx_gains=fx_gains,
-        savings=savings,
-        pending=pending,
-    )
+    return totals
 
 
 def _build_exercise_report(  # noqa: PLR0913 - assembles every block of one exercise
@@ -319,19 +279,23 @@ def _build_exercise_report(  # noqa: PLR0913 - assembles every block of one exer
         ``ReportData`` of ``target``.
     """
 
-    dividends = _dividends_of_year(statement, target)
-    income, expense = _split_interest(statement.interest_entries, target)
-    fees = _sum_entries_of_year(statement.connectivity_entries, target)
+    dividends = _dividends_of_year(statement=statement, year=target)
+    income, expense = _split_interest(entries=statement.interest_entries, year=target)
+    fees = _sum_entries_of_year(entries=statement.connectivity_entries, year=target)
     sales_year = [sale for sale in sales if sale.date.year == target]
     gain_sales = [s for s in sales_year if s.isin not in DEBT_SECURITY_ISINS]
     fx_gains_year = tuple(gain for gain in fx_gains if gain.date.year == target)
 
-    brackets = calculate_irpf_quota(savings.total) if savings.total > 0 else None
-    estimated_quota = total_quota(brackets) if brackets is not None else ZERO
-    credit = calculate_foreign_credit(dividends, estimated_quota, savings.total)
+    brackets = (
+        calculate_irpf_quota(savings_base=savings.total) if savings.total > 0 else None
+    )
+    estimated_quota = total_quota(brackets=brackets) if brackets is not None else ZERO
+    credit = calculate_foreign_credit(
+        dividends=dividends, quota=estimated_quota, savings_total=savings.total
+    )
     quota_net = estimated_quota - credit.deduction
-    domestic = domestic_withholdings(dividends)
-    foreign = foreign_withholdings(dividends)
+    domestic = domestic_withholdings(dividends=dividends)
+    foreign = foreign_withholdings(dividends=dividends)
 
     # Realized result before taxes, then every tax actually paid: the
     # quota after the deduction, plus the foreign withholdings that were
@@ -340,7 +304,7 @@ def _build_exercise_report(  # noqa: PLR0913 - assembles every block of one exer
     net_return: Decimal | None = None
 
     if sales_year or dividends or income or expense:
-        net_return = to_cents(realized - quota_net - foreign - fees - expense)
+        net_return = to_cents(value=realized - quota_net - foreign - fees - expense)
 
     return ReportData(
         sales=tuple(gain_sales),
@@ -350,7 +314,7 @@ def _build_exercise_report(  # noqa: PLR0913 - assembles every block of one exer
         irpf_quota=tuple(brackets) if brackets is not None else None,
         # Spanish withholdings are refunded even when there is no quota
         # to subtract them from (art. 103 LIRPF).
-        quota_to_pay=to_cents(quota_net - domestic),
+        quota_to_pay=to_cents(value=quota_net - domestic),
         connectivity_fees=fees,
         net_return=net_return,
         foreign_withholdings=foreign,
@@ -368,9 +332,13 @@ def _build_exercise_report(  # noqa: PLR0913 - assembles every block of one exer
             releases=tuple(
                 r for r in wash_sale.releases if r.release_date.year == target
             ),
-            pending=pending_deferrals_at(sales, statement.operations, target),
+            pending=pending_deferrals_at(
+                sales=sales, operations=statement.operations, year=target
+            ),
             uncovered=uncovered_windows(
-                sales_year, wash_sale.deferrals, statement.last_date
+                sales=sales_year,
+                deferrals=wash_sale.deferrals,
+                last_date=statement.last_date,
             ),
         ),
         year=target,
@@ -381,43 +349,115 @@ def _build_exercise_report(  # noqa: PLR0913 - assembles every block of one exer
         currency_gains=fx_gains_year,
         debt_sales=tuple(s for s in sales_year if s.isin in DEBT_SECURITY_ISINS),
         unverified_treaty_countries=credit.unverified_countries,
-        sales_gain_loss=sum((sale.gain_loss for sale in gain_sales), ZERO),
+        sales_gain_loss=sum((sale.gain_loss for sale in gain_sales), start=ZERO),
         wash_sale_adjustment=sum(
             (
                 amount
-                for day, isin, amount in wash_sale_adjustments(wash_sale)
+                for day, isin, amount in wash_sale_adjustments(result=wash_sale)
                 if day.year == target and isin not in DEBT_SECURITY_ISINS
             ),
-            ZERO,
+            start=ZERO,
         ),
-        currency_gain_loss=sum((gain.gain_eur for gain in fx_gains_year), ZERO),
+        currency_gain_loss=sum((gain.gain_eur for gain in fx_gains_year), start=ZERO),
         realized_result=realized,
         quota_after_credit=quota_net,
-        foreign_assets=build_foreign_assets(statement, target),
+        foreign_assets=build_foreign_assets(statement=statement, year=target),
     )
 
 
-def _empty_report() -> ReportData:
+def _integrate_exercise(  # noqa: PLR0913 - every block art. 49 integrates
+    year: int,
+    gains: dict[int, Decimal],
+    debt: dict[int, Decimal],
+    statement: AccountStatement,
+    pending: tuple[LossCarryforward, ...],
+) -> tuple[SavingsBase, tuple[LossCarryforward, ...]]:
     """
-    Build the report of a statement with no activity at all.
+    Integrate one exercise, with the negative balances pending from the
+    earlier ones.
+
+    Args:
+        year: Exercise being integrated.
+        gains: Capital gains and losses per year.
+        debt: Capital income from financial assets per year.
+        statement: Parsed Degiro account statement.
+        pending: Negative balances of earlier years still pending,
+            oldest first.
 
     Returns:
-        ``ReportData`` with zero aggregates and no exercise.
+        The savings base of ``year`` and the negative balances still
+        pending after it.
     """
 
-    return ReportData(
-        sales=(),
-        dividends=(),
-        savings_base=SavingsBase(
-            capital_gains=ZERO,
-            dividend_income=ZERO,
-            offset_applied=ZERO,
-            carryforward_losses=ZERO,
-            total=ZERO,
+    income, _ = _split_interest(entries=statement.interest_entries, year=year)
+
+    return integrate_savings_base(
+        year=year,
+        capital_gains=gains.get(year, ZERO),
+        dividend_income=total_dividend_income(
+            dividends=_dividends_of_year(statement=statement, year=year)
         ),
-        domestic_withholdings=ZERO,
-        irpf_quota=None,
-        quota_to_pay=None,
-        connectivity_fees=ZERO,
-        net_return=None,
+        interest_income=income,
+        debt_income=debt.get(year, ZERO),
+        pending=pending,
     )
+
+
+def _dividends_of_year(statement: AccountStatement, year: int) -> list[DividendIncome]:
+    """
+    Select the dividends of the statement dated in one exercise.
+
+    Args:
+        statement: Parsed Degiro account statement.
+        year: Exercise to filter by.
+
+    Returns:
+        Dividends paid in ``year``, in statement order.
+    """
+
+    return [dividend for dividend in statement.dividends if dividend.date.year == year]
+
+
+def _split_interest(
+    entries: tuple[tuple[date, Decimal], ...], year: int
+) -> tuple[Decimal, Decimal]:
+    """
+    Split the interest rows of an exercise into income and expense.
+
+    Args:
+        entries: Pairs of date and signed interest amount.
+        year: Exercise to filter by.
+
+    Returns:
+        Credit interest and debit interest, both positive, in EUR.
+    """
+
+    income = ZERO
+    expense = ZERO
+
+    for day, amount in entries:
+        if day.year != year:
+            continue
+        if amount >= 0:
+            income += amount
+        else:
+            expense += -amount
+
+    return income, expense
+
+
+def _sum_entries_of_year(
+    entries: tuple[tuple[date, Decimal], ...], year: int
+) -> Decimal:
+    """
+    Add up the signed entries dated in a given exercise.
+
+    Args:
+        entries: Pairs of date and amount.
+        year: Exercise to filter by.
+
+    Returns:
+        Sum of the amounts dated in ``year``, in EUR.
+    """
+
+    return sum((amount for day, amount in entries if day.year == year), start=ZERO)

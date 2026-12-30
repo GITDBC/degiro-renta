@@ -10,18 +10,18 @@ from decimal import Decimal
 from typing import Final
 
 # Own modules
-from degiro_renta.domain.money import EUR, ZERO
-from degiro_renta.domain.operations import Operation, OperationType, UnvaluedOperation
-from degiro_renta.parsing.descriptions import (
+from degiro_renta.constants.money import EUR, ZERO
+from degiro_renta.constants.statement import (
     FEE_DESCRIPTIONS,
     OPERATION_PREFIX_REGEX,
     OPERATION_REGEX,
 )
+from degiro_renta.domain.operations import Operation, OperationType, UnvaluedOperation
 from degiro_renta.parsing.exchanges import sum_exchange_eur_legs
 from degiro_renta.parsing.rows import AccountRow
 from degiro_renta.parsing.values import parse_date, quantity_to_int
 
-_LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
+_LOGGER: Final[logging.Logger] = logging.getLogger(name=__name__)
 
 
 def build_unvalued_operation(header: AccountRow) -> UnvaluedOperation:
@@ -39,7 +39,7 @@ def build_unvalued_operation(header: AccountRow) -> UnvaluedOperation:
     """
 
     return UnvaluedOperation(
-        date=parse_date(header["date"]),
+        date=parse_date(text=header["date"]),
         isin=header["isin"],
         description=header["description"],
         amount=header["variation"],
@@ -68,12 +68,15 @@ def build_operation(
     """
 
     return Operation(
-        date=parse_date(header["date"]),
+        date=parse_date(text=header["date"]),
         time=header["time"],
         isin=header["isin"],
-        product=header["description"].split("@")[0].split(" ", 2)[2].strip(),
-        operation_type=OperationType(match.group(1)),
-        quantity=quantity_to_int(match.group(2)),
+        product=header["description"]
+        .split(sep="@")[0]
+        .split(sep=" ", maxsplit=2)[2]
+        .strip(),
+        operation_type=OperationType(value=match.group(1)),
+        quantity=quantity_to_int(text=match.group(2)),
         amount_eur=amount_eur,
         fee_eur=fee_eur,
     )
@@ -112,11 +115,11 @@ def select_operation_headers(
     headers: list[tuple[AccountRow, re.Match[str]]] = []
 
     for row in rows:
-        match = OPERATION_REGEX.match(row["description"])
+        match = OPERATION_REGEX.match(string=row["description"])
 
         if match is not None:
             headers.append((row, match))
-        elif OPERATION_PREFIX_REGEX.match(row["description"]):
+        elif OPERATION_PREFIX_REGEX.match(string=row["description"]):
             _LOGGER.error(
                 "Fila de operación ilegible omitida (%s %s %s): «%s». NO se "
                 "incluye en el informe fiscal.",
@@ -159,7 +162,7 @@ def build_group_operations(
         ValueError: If a date in the group is not valid.
     """
 
-    headers = select_operation_headers(rows)
+    headers = select_operation_headers(rows=rows)
     if not headers:
         return [], []
 
@@ -169,30 +172,35 @@ def build_group_operations(
             for row in rows
             if any(key in row["description"] for key in FEE_DESCRIPTIONS)
         ),
-        ZERO,
+        start=ZERO,
     )
 
     # Degiro emits one Cambio de Divisa pair per execution, so every
     # EUR exchange leg is added up rather than only the first, which
     # would understate multi-tranche foreign orders.
-    total_fx_eur = sum_exchange_eur_legs(rows)
-    total_quantity = sum(quantity_to_int(match.group(2)) for _, match in headers)
+    total_fx_eur = sum_exchange_eur_legs(rows=rows)
+    quantities = [quantity_to_int(text=match.group(2)) for _, match in headers]
+    total_quantity = sum(quantities)
 
     operations: list[Operation] = []
     unvalued: list[UnvaluedOperation] = []
 
-    for header, match in headers:
-        ratio = Decimal(quantity_to_int(match.group(2))) / Decimal(total_quantity)
+    for (header, match), quantity in zip(headers, quantities, strict=True):
+        ratio = Decimal(value=quantity) / total_quantity
 
         if total_fx_eur is not None:
             amount = total_fx_eur * ratio
         elif header["currency"] == EUR:
             amount = header["variation"]
         else:
-            unvalued.append(build_unvalued_operation(header))
+            unvalued.append(build_unvalued_operation(header=header))
             continue
 
-        operations.append(build_operation(header, match, amount, total_fee * ratio))
+        operations.append(
+            build_operation(
+                header=header, match=match, amount_eur=amount, fee_eur=total_fee * ratio
+            )
+        )
 
     return operations, unvalued
 

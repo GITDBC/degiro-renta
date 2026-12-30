@@ -14,79 +14,10 @@ from decimal import Decimal
 from typing import Final
 
 # Own modules
-from degiro_renta import calculate_fifo
-from degiro_renta.calculation.wash_sale import detect_wash_sales
-from degiro_renta.domain.operations import Operation, OperationType
-from degiro_renta.domain.wash_sale import WashSaleResult
+from degiro_renta.domain.operations import Operation
+from tests.conftest import make_buy, make_sell, wash_sales_of
 
 ISIN: Final[str] = "ES0000000001"
-
-
-def buy(day: date, units: int, price: str) -> Operation:
-    """
-    Build a purchase of ``units`` at ``price`` each, with no fees.
-
-    Args:
-        day: Date of the operation.
-        units: Units bought.
-        price: Unit price in EUR, in decimal notation.
-
-    Returns:
-        The purchase, with its amount negative in EUR.
-    """
-
-    return Operation(
-        date=day,
-        time="10:00",
-        isin=ISIN,
-        product="TEST",
-        operation_type=OperationType.BUY,
-        quantity=units,
-        amount_eur=-Decimal(price) * units,
-        fee_eur=Decimal(0),
-    )
-
-
-def sell(day: date, units: int, price: str) -> Operation:
-    """
-    Build a sale of ``units`` at ``price`` each, with no fees.
-
-    Args:
-        day: Date of the operation.
-        units: Units sold.
-        price: Unit price in EUR, in decimal notation.
-
-    Returns:
-        The sale, with its amount positive in EUR.
-    """
-
-    return Operation(
-        date=day,
-        time="10:00",
-        isin=ISIN,
-        product="TEST",
-        operation_type=OperationType.SELL,
-        quantity=units,
-        amount_eur=Decimal(price) * units,
-        fee_eur=Decimal(0),
-    )
-
-
-def run(operations: list[Operation]) -> WashSaleResult:
-    """
-    Apply the two-month rule to operations given in chronological order.
-
-    Args:
-        operations: Normalized operations of the statement, in
-            chronological order.
-
-    Returns:
-        The losses deferred, released and still pending under the rule.
-    """
-
-    sales, _ = calculate_fifo(operations)
-
-    return detect_wash_sales(sales, operations)
 
 
 class TestWashSaleDgt:
@@ -112,21 +43,21 @@ class TestWashSaleDgt:
             None.
         """
 
-        result = run(
-            [
-                buy(date(2026, 1, 1), 105, "950"),
-                buy(date(2026, 2, 10), 900, "1000"),
-                sell(date(2026, 2, 15), 1005, "850"),
-                buy(date(2026, 3, 1), 950, "990"),
-                buy(date(2026, 3, 10), 15, "980"),
-                buy(date(2026, 4, 5), 30, "900"),
+        result = wash_sales_of(
+            operations=[
+                buy(day=date(year=2026, month=1, day=1), units=105, price="950"),
+                buy(day=date(year=2026, month=2, day=10), units=900, price="1000"),
+                sell(day=date(year=2026, month=2, day=15), units=1005, price="850"),
+                buy(day=date(year=2026, month=3, day=1), units=950, price="990"),
+                buy(day=date(year=2026, month=3, day=10), units=15, price="980"),
+                buy(day=date(year=2026, month=4, day=5), units=30, price="900"),
             ]
         )
 
         deferral = result.deferrals[0]
 
         assert deferral.repurchased_units == 995
-        assert deferral.deferred_eur == Decimal("-144500.00")
+        assert deferral.deferred_eur == Decimal(value="-144500.00")
 
     def test_v0913_08_a_definitive_sale_frees_the_oldest_pending_units(self) -> None:
         """
@@ -143,16 +74,16 @@ class TestWashSaleDgt:
             None.
         """
 
-        result = run(
-            [
-                buy(date(2026, 1, 1), 105, "950"),
-                buy(date(2026, 2, 10), 900, "1000"),
-                sell(date(2026, 2, 15), 1005, "850"),
-                buy(date(2026, 3, 1), 950, "990"),
-                buy(date(2026, 3, 10), 15, "980"),
-                sell(date(2026, 4, 1), 965, "950"),
-                buy(date(2026, 4, 5), 30, "900"),
-                buy(date(2026, 4, 16), 10, "820"),
+        result = wash_sales_of(
+            operations=[
+                buy(day=date(year=2026, month=1, day=1), units=105, price="950"),
+                buy(day=date(year=2026, month=2, day=10), units=900, price="1000"),
+                sell(day=date(year=2026, month=2, day=15), units=1005, price="850"),
+                buy(day=date(year=2026, month=3, day=1), units=950, price="990"),
+                buy(day=date(year=2026, month=3, day=10), units=15, price="980"),
+                sell(day=date(year=2026, month=4, day=1), units=965, price="950"),
+                buy(day=date(year=2026, month=4, day=5), units=30, price="900"),
+                buy(day=date(year=2026, month=4, day=16), units=10, price="820"),
             ]
         )
 
@@ -160,12 +91,12 @@ class TestWashSaleDgt:
 
         assert first.repurchased_units == 995
         assert second.repurchased_units == 10
-        assert second.deferred_eur == Decimal("-300.00")
+        assert second.deferred_eur == Decimal(value="-300.00")
         assert [(r.units, r.released_eur) for r in result.releases] == [
-            (955, Decimal("-138500.00"))
+            (955, Decimal(value="-138500.00"))
         ]
         assert [(p.units, p.deferred_eur) for p in result.pending] == [
-            (50, Decimal("-6300.00"))
+            (50, Decimal(value="-6300.00"))
         ]
 
     def test_v0913_08_the_prior_purchases_are_capped_by_the_units_still_held(
@@ -182,13 +113,13 @@ class TestWashSaleDgt:
             None.
         """
 
-        result = run(
-            [
-                buy(date(2026, 1, 1), 100, "100"),
-                buy(date(2026, 3, 1), 10, "100"),
-                buy(date(2026, 4, 1), 15, "85"),
-                sell(date(2026, 4, 15), 120, "80"),
-                buy(date(2026, 4, 16), 5, "81"),
+        result = wash_sales_of(
+            operations=[
+                buy(day=date(year=2026, month=1, day=1), units=100, price="100"),
+                buy(day=date(year=2026, month=3, day=1), units=10, price="100"),
+                buy(day=date(year=2026, month=4, day=1), units=15, price="85"),
+                sell(day=date(year=2026, month=4, day=15), units=120, price="80"),
+                buy(day=date(year=2026, month=4, day=16), units=5, price="81"),
             ]
         )
 
@@ -208,16 +139,16 @@ class TestWashSaleDgt:
             None.
         """
 
-        result = run(
-            [
-                buy(date(2025, 1, 10), 1008, "10"),
-                buy(date(2025, 6, 10), 2000, "12"),
-                sell(date(2026, 3, 1), 3008, "8"),
-                buy(date(2026, 3, 20), 2000, "8"),
+        result = wash_sales_of(
+            operations=[
+                buy(day=date(year=2025, month=1, day=10), units=1008, price="10"),
+                buy(day=date(year=2025, month=6, day=10), units=2000, price="12"),
+                sell(day=date(year=2026, month=3, day=1), units=3008, price="8"),
+                buy(day=date(year=2026, month=3, day=20), units=2000, price="8"),
             ]
         )
 
-        assert result.deferrals[0].deferred_eur == Decimal("-8000.00")
+        assert result.deferrals[0].deferred_eur == Decimal(value="-8000.00")
 
     def test_v3282_18_a_purchase_counts_for_one_transmission_only(self) -> None:
         """
@@ -233,30 +164,30 @@ class TestWashSaleDgt:
             None.
         """
 
-        result = run(
-            [
-                buy(date(2026, 2, 5), 4000, "10"),
-                sell(date(2026, 2, 8), 4000, "10.10"),
-                buy(date(2026, 2, 15), 4000, "10"),
-                sell(date(2026, 2, 20), 2000, "9.75"),
-                buy(date(2026, 3, 15), 2000, "10"),
-                buy(date(2026, 3, 20), 2000, "10"),
-                buy(date(2026, 3, 24), 2000, "10"),
-                sell(date(2026, 3, 26), 2000, "9.70"),
-                buy(date(2026, 3, 28), 2000, "10"),
-                sell(date(2026, 3, 31), 2000, "10.20"),
-                buy(date(2026, 4, 1), 2000, "10"),
-                sell(date(2026, 4, 5), 2000, "10.05"),
+        result = wash_sales_of(
+            operations=[
+                buy(day=date(year=2026, month=2, day=5), units=4000, price="10"),
+                sell(day=date(year=2026, month=2, day=8), units=4000, price="10.10"),
+                buy(day=date(year=2026, month=2, day=15), units=4000, price="10"),
+                sell(day=date(year=2026, month=2, day=20), units=2000, price="9.75"),
+                buy(day=date(year=2026, month=3, day=15), units=2000, price="10"),
+                buy(day=date(year=2026, month=3, day=20), units=2000, price="10"),
+                buy(day=date(year=2026, month=3, day=24), units=2000, price="10"),
+                sell(day=date(year=2026, month=3, day=26), units=2000, price="9.70"),
+                buy(day=date(year=2026, month=3, day=28), units=2000, price="10"),
+                sell(day=date(year=2026, month=3, day=31), units=2000, price="10.20"),
+                buy(day=date(year=2026, month=4, day=1), units=2000, price="10"),
+                sell(day=date(year=2026, month=4, day=5), units=2000, price="10.05"),
             ]
         )
 
         assert [d.repurchase_dates for d in result.deferrals] == [
-            (date(2026, 3, 15),),
-            (date(2026, 3, 20),),
+            (date(year=2026, month=3, day=15),),
+            (date(year=2026, month=3, day=20),),
         ]
         assert [d.deferred_eur for d in result.deferrals] == [
-            Decimal("-500.00"),
-            Decimal("-600.00"),
+            Decimal(value="-500.00"),
+            Decimal(value="-600.00"),
         ]
         assert result.releases == ()
 
@@ -274,38 +205,58 @@ class TestWashSaleDgt:
             None.
         """
 
-        result = run(
-            [
-                buy(date(2022, 5, 4), 6000, "10"),
-                sell(date(2022, 5, 5), 2000, "9.60"),
-                buy(date(2022, 5, 6), 5000, "10"),
-                sell(date(2022, 5, 9), 3000, "9.8333333333333333"),
-                sell(date(2022, 5, 10), 3000, "9.7666666666666667"),
-                buy(date(2022, 6, 10), 3000, "10"),
-                sell(date(2022, 6, 17), 3000, "9.9333333333333333"),
-                buy(date(2022, 6, 20), 3000, "10"),
-                sell(date(2022, 7, 19), 2000, "9.875"),
-                sell(date(2022, 7, 20), 3000, "9.9333333333333333"),
-                sell(date(2022, 7, 21), 990, "9.9494949494949495"),
+        result = wash_sales_of(
+            operations=[
+                buy(day=date(year=2022, month=5, day=4), units=6000, price="10"),
+                sell(day=date(year=2022, month=5, day=5), units=2000, price="9.60"),
+                buy(day=date(year=2022, month=5, day=6), units=5000, price="10"),
+                sell(
+                    day=date(year=2022, month=5, day=9),
+                    units=3000,
+                    price="9.8333333333333333",
+                ),
+                sell(
+                    day=date(year=2022, month=5, day=10),
+                    units=3000,
+                    price="9.7666666666666667",
+                ),
+                buy(day=date(year=2022, month=6, day=10), units=3000, price="10"),
+                sell(
+                    day=date(year=2022, month=6, day=17),
+                    units=3000,
+                    price="9.9333333333333333",
+                ),
+                buy(day=date(year=2022, month=6, day=20), units=3000, price="10"),
+                sell(day=date(year=2022, month=7, day=19), units=2000, price="9.875"),
+                sell(
+                    day=date(year=2022, month=7, day=20),
+                    units=3000,
+                    price="9.9333333333333333",
+                ),
+                sell(
+                    day=date(year=2022, month=7, day=21),
+                    units=990,
+                    price="9.9494949494949495",
+                ),
             ]
         )
 
         assert [d.deferred_eur for d in result.deferrals] == [
-            Decimal("-800.00"),
-            Decimal("-500.00"),
-            Decimal("-700.00"),
-            Decimal("-200.00"),
+            Decimal(value="-800.00"),
+            Decimal(value="-500.00"),
+            Decimal(value="-700.00"),
+            Decimal(value="-200.00"),
         ]
         assert [(r.release_date, r.units) for r in result.releases] == [
-            (date(2022, 7, 19), 2000),
-            (date(2022, 7, 20), 3000),
-            (date(2022, 7, 21), 990),
+            (date(year=2022, month=7, day=19), 2000),
+            (date(year=2022, month=7, day=20), 3000),
+            (date(year=2022, month=7, day=21), 990),
         ]
         assert [r.released_eur for r in result.releases[:2]] == [
-            Decimal("-800.00"),
-            Decimal("-500.00"),
+            Decimal(value="-800.00"),
+            Decimal(value="-500.00"),
         ]
-        assert result.releases[2].released_eur == Decimal("-231.00")
+        assert result.releases[2].released_eur == Decimal(value="-231.00")
 
     def test_v0571_21_a_sale_with_a_purchase_the_same_day_frees_nothing(self) -> None:
         """
@@ -319,23 +270,37 @@ class TestWashSaleDgt:
             None.
         """
 
-        result = run(
-            [
-                buy(date(2020, 7, 4), 6000, "10"),
-                sell(date(2020, 7, 5), 2000, "9.60"),
-                buy(date(2020, 7, 6), 5000, "10"),
-                sell(date(2020, 7, 8), 3000, "9.8333333333333333"),
-                sell(date(2020, 7, 9), 3000, "9.7666666666666667"),
-                buy(date(2020, 8, 10), 3000, "10"),
-                sell(date(2020, 8, 11), 2000, "10"),
-                buy(date(2020, 8, 11), 7000, "10"),
-                sell(date(2020, 12, 25), 3000, "9.9333333333333333"),
+        result = wash_sales_of(
+            operations=[
+                buy(day=date(year=2020, month=7, day=4), units=6000, price="10"),
+                sell(day=date(year=2020, month=7, day=5), units=2000, price="9.60"),
+                buy(day=date(year=2020, month=7, day=6), units=5000, price="10"),
+                sell(
+                    day=date(year=2020, month=7, day=8),
+                    units=3000,
+                    price="9.8333333333333333",
+                ),
+                sell(
+                    day=date(year=2020, month=7, day=9),
+                    units=3000,
+                    price="9.7666666666666667",
+                ),
+                buy(day=date(year=2020, month=8, day=10), units=3000, price="10"),
+                sell(day=date(year=2020, month=8, day=11), units=2000, price="10"),
+                buy(day=date(year=2020, month=8, day=11), units=7000, price="10"),
+                sell(
+                    day=date(year=2020, month=12, day=25),
+                    units=3000,
+                    price="9.9333333333333333",
+                ),
             ]
         )
 
-        assert [r.release_date for r in result.releases] == [date(2020, 12, 25)] * 2
+        assert [r.release_date for r in result.releases] == [
+            date(year=2020, month=12, day=25)
+        ] * 2
         assert [r.units for r in result.releases] == [2000, 1000]
-        assert result.releases[0].released_eur == Decimal("-800.00")
+        assert result.releases[0].released_eur == Decimal(value="-800.00")
 
     def test_v1294_22_the_units_not_repurchased_are_the_definitive_ones(self) -> None:
         """
@@ -349,19 +314,61 @@ class TestWashSaleDgt:
             None.
         """
 
-        result = run(
-            [
-                buy(date(2008, 1, 10), 18000, "10"),
-                buy(date(2020, 12, 18), 5000, "10"),
-                sell(date(2020, 12, 31), 5000, "9.5"),
-                buy(date(2021, 10, 28), 10000, "9"),
-                sell(date(2021, 12, 21), 18000, "8"),
+        result = wash_sales_of(
+            operations=[
+                buy(day=date(year=2008, month=1, day=10), units=18000, price="10"),
+                buy(day=date(year=2020, month=12, day=18), units=5000, price="10"),
+                sell(day=date(year=2020, month=12, day=31), units=5000, price="9.5"),
+                buy(day=date(year=2021, month=10, day=28), units=10000, price="9"),
+                sell(day=date(year=2021, month=12, day=21), units=18000, price="8"),
             ]
         )
 
-        assert result.deferrals[0].transfer_date == date(2020, 12, 31)
+        assert result.deferrals[0].transfer_date == date(year=2020, month=12, day=31)
         assert result.deferrals[0].repurchased_units == 5000
         assert [(r.release_date, r.units) for r in result.releases] == [
-            (date(2021, 12, 21), 5000)
+            (date(year=2021, month=12, day=21), 5000)
         ]
         assert result.deferrals[1].repurchased_units == 10000
+
+
+def buy(day: date, units: int, price: str) -> Operation:
+    """
+    Build a purchase of ``units`` at ``price`` each, with no fees.
+
+    Args:
+        day: Date of the operation.
+        units: Units bought.
+        price: Unit price in EUR, in decimal notation.
+
+    Returns:
+        The purchase, with its amount negative in EUR.
+    """
+
+    return make_buy(
+        day=day,
+        quantity=units,
+        amount=str(object=-Decimal(value=price) * units),
+        isin=ISIN,
+    )
+
+
+def sell(day: date, units: int, price: str) -> Operation:
+    """
+    Build a sale of ``units`` at ``price`` each, with no fees.
+
+    Args:
+        day: Date of the operation.
+        units: Units sold.
+        price: Unit price in EUR, in decimal notation.
+
+    Returns:
+        The sale, with its amount positive in EUR.
+    """
+
+    return make_sell(
+        day=day,
+        quantity=units,
+        amount=str(object=Decimal(value=price) * units),
+        isin=ISIN,
+    )

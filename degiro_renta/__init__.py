@@ -16,7 +16,7 @@ from degiro_renta.calculation.report_data import build_report_data
 from degiro_renta.parsing import parse_account_xlsx
 from degiro_renta.reporting import print_report
 
-__version__: Final[str] = importlib.metadata.version("degiro_renta")
+__version__: Final[str] = importlib.metadata.version(distribution_name="degiro_renta")
 
 __all__: list[str] = [
     "__version__",

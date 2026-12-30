@@ -13,7 +13,6 @@ Attributes:
 # Standard libraries
 import io
 import logging
-from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Final
@@ -25,79 +24,42 @@ from rich.console import Console
 # Own modules
 from degiro_renta import build_report_data, calculate_fifo, print_report
 from degiro_renta.calculation.wash_sale import uncovered_windows
-from degiro_renta.cli import PACKAGE_LOGGER, collect_notices
+from degiro_renta.cli import collect_notices
+from degiro_renta.constants.report import (
+    OTHER_INCOME_CATEGORY,
+    PACKAGE_LOGGER,
+    WASH_SALE_CATEGORY,
+)
 from degiro_renta.domain.income import OtherIncome
 from degiro_renta.domain.money import percentage_of
 from degiro_renta.domain.operations import (
     Operation,
-    OperationType,
 )
-from degiro_renta.domain.report import ReportData
 from degiro_renta.reporting.helpers import Notice
-from degiro_renta.reporting.income import OTHER_INCOME_CATEGORY, other_income_notices
+from degiro_renta.reporting.income import other_income_notices
 from degiro_renta.reporting.tax_report import print_notices
-from degiro_renta.reporting.wash_sale import WASH_SALE_CATEGORY, wash_sale_notices
+from degiro_renta.reporting.wash_sale import wash_sale_notices
 from tests.conftest import (
+    make_buy,
     make_console,
     make_dividend,
     make_sale,
+    make_sell,
     make_statement,
+    render_report,
+    report_for,
     table_rows,
 )
 
 ISIN: Final[str] = "IE0000000001"
 
+BUY: Final[Operation] = make_buy(
+    day=date(year=2026, month=1, day=5), quantity=10, amount="-1000", isin=ISIN
+)
 
-def op(
-    day: date, operation_type: OperationType, quantity: int, amount: str
-) -> Operation:
-    """
-    Build an operation with no fees on a fixed ISIN.
-
-    Args:
-        day: Date of the operation.
-        operation_type: Buy or sell.
-        quantity: Units bought or sold.
-        amount: Consideration in EUR, signed, in decimal notation.
-
-    Returns:
-        The operation on ``ISIN``, at 10:00.
-    """
-
-    return Operation(
-        date=day,
-        time="10:00",
-        isin=ISIN,
-        product="TEST",
-        operation_type=operation_type,
-        quantity=quantity,
-        amount_eur=Decimal(amount),
-        fee_eur=Decimal(0),
-    )
-
-
-def report_for(operations: list[Operation], last_date: date | None) -> ReportData:
-    """
-    Build the 2026 report of some operations over a statement that
-    ends on a given date.
-
-    Args:
-        operations: Normalized operations of the statement.
-        last_date: Date of the most recent row of the statement, or
-            ``None`` when the statement has no rows.
-
-    Returns:
-        The report data of the 2026 exercise.
-    """
-
-    sales, _ = calculate_fifo(operations)
-    statement = replace(make_statement(operations=operations), last_date=last_date)
-
-    return build_report_data(sales, statement, year=2026)
-
-
-BUY: Final[Operation] = op(date(2026, 1, 5), OperationType.BUY, 10, "-1000")
-SELL_AT_LOSS: Final[Operation] = op(date(2026, 3, 10), OperationType.SELL, 10, "800")
+SELL_AT_LOSS: Final[Operation] = make_sell(
+    day=date(year=2026, month=3, day=10), quantity=10, amount="800", isin=ISIN
+)
 
 
 class TestNotices:
@@ -113,12 +75,16 @@ class TestNotices:
             None.
         """
 
-        report = report_for([BUY, SELL_AT_LOSS], date(2026, 4, 1))
+        report = report_for(
+            operations=[BUY, SELL_AT_LOSS], last_date=date(year=2026, month=4, day=1)
+        )
 
         assert [item.loss_eur for item in report.wash_sale.uncovered] == [
-            Decimal("-200")
+            Decimal(value="-200")
         ]
-        assert report.wash_sale.uncovered[0].window_end == date(2026, 5, 10)
+        assert report.wash_sale.uncovered[0].window_end == date(
+            year=2026, month=5, day=10
+        )
 
     def test_a_window_the_statement_covers_is_not_noted(self) -> None:
         """
@@ -129,7 +95,9 @@ class TestNotices:
             None.
         """
 
-        report = report_for([BUY, SELL_AT_LOSS], date(2026, 5, 10))
+        report = report_for(
+            operations=[BUY, SELL_AT_LOSS], last_date=date(year=2026, month=5, day=10)
+        )
 
         assert report.wash_sale.uncovered == ()
 
@@ -143,8 +111,16 @@ class TestNotices:
         """
 
         report = report_for(
-            [BUY, op(date(2026, 3, 10), OperationType.SELL, 10, "1500")],
-            date(2026, 4, 1),
+            operations=[
+                BUY,
+                make_sell(
+                    day=date(year=2026, month=3, day=10),
+                    quantity=10,
+                    amount="1500",
+                    isin=ISIN,
+                ),
+            ],
+            last_date=date(year=2026, month=4, day=1),
         )
 
         assert report.wash_sale.uncovered == ()
@@ -157,9 +133,9 @@ class TestNotices:
             None.
         """
 
-        sales, _ = calculate_fifo([BUY, SELL_AT_LOSS])
+        sales, _ = calculate_fifo(operations=[BUY, SELL_AT_LOSS])
 
-        assert uncovered_windows(sales, (), None) == ()
+        assert uncovered_windows(sales=sales, deferrals=(), last_date=None) == ()
 
     def test_a_loss_already_deferred_is_not_noted(self) -> None:
         """
@@ -170,11 +146,16 @@ class TestNotices:
             None.
         """
 
-        repurchase = op(date(2026, 3, 20), OperationType.BUY, 10, "-800")
+        repurchase = make_buy(
+            day=date(year=2026, month=3, day=20), quantity=10, amount="-800", isin=ISIN
+        )
 
-        report = report_for([BUY, SELL_AT_LOSS, repurchase], date(2026, 4, 1))
+        report = report_for(
+            operations=[BUY, SELL_AT_LOSS, repurchase],
+            last_date=date(year=2026, month=4, day=1),
+        )
 
-        assert report.wash_sale.deferrals[0].deferred_eur == Decimal("-200.00")
+        assert report.wash_sale.deferrals[0].deferred_eur == Decimal(value="-200.00")
         assert report.wash_sale.uncovered == ()
 
     def test_only_the_part_still_imputed_is_noted(self) -> None:
@@ -186,13 +167,18 @@ class TestNotices:
             None.
         """
 
-        repurchase = op(date(2026, 3, 20), OperationType.BUY, 4, "-320")
+        repurchase = make_buy(
+            day=date(year=2026, month=3, day=20), quantity=4, amount="-320", isin=ISIN
+        )
 
-        report = report_for([BUY, SELL_AT_LOSS, repurchase], date(2026, 4, 1))
+        report = report_for(
+            operations=[BUY, SELL_AT_LOSS, repurchase],
+            last_date=date(year=2026, month=4, day=1),
+        )
 
-        assert report.wash_sale.deferrals[0].deferred_eur == Decimal("-80.00")
+        assert report.wash_sale.deferrals[0].deferred_eur == Decimal(value="-80.00")
         assert [item.loss_eur for item in report.wash_sale.uncovered] == [
-            Decimal("-120.00")
+            Decimal(value="-120.00")
         ]
 
     def test_the_wash_sale_notice_names_the_loss_and_the_window(self) -> None:
@@ -204,16 +190,25 @@ class TestNotices:
             None.
         """
 
-        report = report_for([BUY, SELL_AT_LOSS], date(2026, 4, 1))
+        report = report_for(
+            operations=[BUY, SELL_AT_LOSS], last_date=date(year=2026, month=4, day=1)
+        )
 
-        notices = wash_sale_notices(report)
+        notices = wash_sale_notices(data=report)
 
         assert len(notices) == 1
         assert notices[0].category == WASH_SALE_CATEGORY
         assert "-200.00 EUR" in notices[0].message
         assert ISIN in notices[0].message
         assert "10-05-2026" in notices[0].message
-        assert wash_sale_notices(report_for([BUY], date(2026, 4, 1))) == []
+        assert (
+            wash_sale_notices(
+                data=report_for(
+                    operations=[BUY], last_date=date(year=2026, month=4, day=1)
+                )
+            )
+            == []
+        )
 
     def test_a_pending_loss_that_outlasts_its_units_is_noted(self) -> None:
         """
@@ -229,13 +224,30 @@ class TestNotices:
         operations = [
             BUY,
             SELL_AT_LOSS,
-            op(date(2026, 3, 20), OperationType.BUY, 10, "-850"),
-            op(date(2026, 4, 1), OperationType.SELL, 10, "700"),
-            op(date(2026, 5, 1), OperationType.BUY, 10, "-720"),
+            make_buy(
+                day=date(year=2026, month=3, day=20),
+                quantity=10,
+                amount="-850",
+                isin=ISIN,
+            ),
+            make_sell(
+                day=date(year=2026, month=4, day=1),
+                quantity=10,
+                amount="700",
+                isin=ISIN,
+            ),
+            make_buy(
+                day=date(year=2026, month=5, day=1),
+                quantity=10,
+                amount="-720",
+                isin=ISIN,
+            ),
         ]
 
-        report = report_for(operations, date(2026, 12, 31))
-        notices = wash_sale_notices(report)
+        report = report_for(
+            operations=operations, last_date=date(year=2026, month=12, day=31)
+        )
+        notices = wash_sale_notices(data=report)
 
         assert [(p.units, p.units_held) for p in report.wash_sale.pending] == [(20, 10)]
         assert len(notices) == 1
@@ -256,13 +268,20 @@ class TestNotices:
         operations = [
             BUY,
             SELL_AT_LOSS,
-            op(date(2026, 3, 20), OperationType.BUY, 10, "-850"),
+            make_buy(
+                day=date(year=2026, month=3, day=20),
+                quantity=10,
+                amount="-850",
+                isin=ISIN,
+            ),
         ]
 
-        report = report_for(operations, date(2026, 12, 31))
+        report = report_for(
+            operations=operations, last_date=date(year=2026, month=12, day=31)
+        )
 
         assert [(p.units, p.units_held) for p in report.wash_sale.pending] == [(10, 10)]
-        assert wash_sale_notices(report) == []
+        assert wash_sale_notices(data=report) == []
 
     def test_units_sold_after_the_exercise_do_not_count_against_it(self) -> None:
         """
@@ -277,14 +296,26 @@ class TestNotices:
         operations = [
             BUY,
             SELL_AT_LOSS,
-            op(date(2026, 3, 20), OperationType.BUY, 10, "-850"),
-            op(date(2027, 2, 1), OperationType.SELL, 10, "900"),
+            make_buy(
+                day=date(year=2026, month=3, day=20),
+                quantity=10,
+                amount="-850",
+                isin=ISIN,
+            ),
+            make_sell(
+                day=date(year=2027, month=2, day=1),
+                quantity=10,
+                amount="900",
+                isin=ISIN,
+            ),
         ]
 
-        report = report_for(operations, date(2027, 6, 30))
+        report = report_for(
+            operations=operations, last_date=date(year=2027, month=6, day=30)
+        )
 
         assert [(p.units, p.units_held) for p in report.wash_sale.pending] == [(10, 10)]
-        assert wash_sale_notices(report) == []
+        assert wash_sale_notices(data=report) == []
 
     def test_the_other_income_notice_appears_only_with_such_income(self) -> None:
         """
@@ -296,20 +327,24 @@ class TestNotices:
         """
 
         promotion = OtherIncome(
-            date=date(2026, 4, 3), description="Promoción", amount_eur=Decimal("27")
+            date=date(year=2026, month=4, day=3),
+            description="Promoción",
+            amount_eur=Decimal(value="27"),
         )
 
         with_income = build_report_data(
-            [], make_statement(other_income=(promotion,)), year=2026
+            sales=[], statement=make_statement(other_income=(promotion,)), year=2026
         )
         without = build_report_data(
-            [make_sale(2026, "10")], make_statement(), year=2026
+            sales=[make_sale(year=2026, gain_loss="10")],
+            statement=make_statement(),
+            year=2026,
         )
 
-        assert [n.category for n in other_income_notices(with_income)] == [
+        assert [n.category for n in other_income_notices(data=with_income)] == [
             OTHER_INCOME_CATEGORY
         ]
-        assert other_income_notices(without) == []
+        assert other_income_notices(data=without) == []
 
     def test_notices_are_grouped_by_category_in_order_of_appearance(self) -> None:
         """
@@ -322,8 +357,8 @@ class TestNotices:
         console, buf = make_console()
 
         print_notices(
-            console,
-            [
+            console=console,
+            notices=[
                 Notice(message="primero", category="Extracto"),
                 Notice(message="segundo", category="Regla"),
                 Notice(message="tercero", category="Extracto"),
@@ -348,8 +383,8 @@ class TestNotices:
         console = Console(file=buffer, force_terminal=True, color_system="standard")
 
         print_notices(
-            console,
-            [
+            console=console,
+            notices=[
                 Notice(message="grave", category="Extracto", severe=True),
                 Notice(message="leve", category="Extracto"),
             ],
@@ -369,10 +404,14 @@ class TestNotices:
         """
 
         console, buf = make_console()
-        report = build_report_data([make_sale(2026, "10")], make_statement(), year=2026)
+        report = build_report_data(
+            sales=[make_sale(year=2026, gain_loss="10")],
+            statement=make_statement(),
+            year=2026,
+        )
 
         print_report(
-            report,
+            data=report,
             console=console,
             notices=[Notice(message="aviso único", category="Extracto")],
         )
@@ -398,9 +437,9 @@ class TestNotices:
             None.
         """
 
-        log = logging.getLogger(f"{PACKAGE_LOGGER}.parsing")
+        log = logging.getLogger(name=f"{PACKAGE_LOGGER}.parsing")
 
-        with caplog.at_level(logging.INFO), collect_notices() as notices:
+        with caplog.at_level(level=logging.INFO), collect_notices() as notices:
             log.info("solo informativo")
             log.warning("un aviso")
             log.error("un error")
@@ -422,7 +461,7 @@ class TestNotices:
             None.
         """
 
-        package = logging.getLogger(PACKAGE_LOGGER)
+        package = logging.getLogger(name=PACKAGE_LOGGER)
 
         for propagate in (True, False):
             package.propagate = propagate
@@ -451,16 +490,19 @@ class TestNotices:
             None.
         """
 
-        log = logging.getLogger(f"{PACKAGE_LOGGER}.parsing")
+        log = logging.getLogger(name=f"{PACKAGE_LOGGER}.parsing")
 
-        with caplog.at_level(logging.WARNING), pytest.raises(RuntimeError):
+        with (
+            caplog.at_level(level=logging.WARNING),
+            pytest.raises(expected_exception=RuntimeError),
+        ):
             with collect_notices() as notices:
                 log.warning("aviso antes del fallo")
                 raise RuntimeError("fallo")
 
         assert notices == []
         assert "aviso antes del fallo" in caplog.text
-        assert logging.getLogger(PACKAGE_LOGGER).propagate is True
+        assert logging.getLogger(name=PACKAGE_LOGGER).propagate is True
 
     def test_the_summary_adds_up_from_the_base_to_the_net_return(self) -> None:
         """
@@ -476,15 +518,17 @@ class TestNotices:
         """
 
         statement = make_statement(
-            dividends=[make_dividend(2026, "100", "19")],
-            connectivity_fees=Decimal("5"),
-            interest_expense=Decimal("3"),
+            dividends=[make_dividend(year=2026, gross="100", withholding="19")],
+            connectivity_fees=Decimal(value="5"),
+            interest_expense=Decimal(value="3"),
         )
-        report = build_report_data([make_sale(2026, "1000")], statement, year=2026)
-        console, buf = make_console()
-
-        print_report(report, console=console)
-        rows = table_rows(buf.getvalue())
+        report = build_report_data(
+            sales=[make_sale(year=2026, gain_loss="1000")],
+            statement=statement,
+            year=2026,
+        )
+        out = render_report(data=report)
+        rows = table_rows(out=out)
 
         assert rows["BASE DEL AHORRO"] == "1100.00"
         assert rows["CUOTA ESTIMADA"] == "209.00"
@@ -497,8 +541,8 @@ class TestNotices:
         assert rows["RENTABILIDAD NETA REAL"] == "883.00"
 
     @pytest.mark.parametrize(
-        ("part", "whole", "expected"),
-        [
+        argnames=("part", "whole", "expected"),
+        argvalues=[
             ("10", "30", "33.33"),
             ("-5", "60", "-8.33"),
             ("2000", "30000", "6.67"),
@@ -522,6 +566,6 @@ class TestNotices:
             None.
         """
 
-        result = percentage_of(Decimal(part), Decimal(whole))
+        result = percentage_of(part=Decimal(value=part), whole=Decimal(value=whole))
 
-        assert result == (Decimal(expected) if expected is not None else None)
+        assert result == (Decimal(value=expected) if expected is not None else None)

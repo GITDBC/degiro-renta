@@ -30,231 +30,12 @@ from tests.conftest import (
 )
 
 EUR_BUY: Final[list[object]] = account_row(
-    "Compra 10 Foo@10 EUR (ES0000000001)",
+    description="Compra 10 Foo@10 EUR (ES0000000001)",
     currency="EUR",
     amount=-100.0,
     isin="ES0000000001",
     order_id="ORD-EUR",
 )
-
-
-def realistic_statement_rows() -> list[list[object]]:
-    """
-    Build a year of statement rows with the shapes of a real Degiro
-    export, newest first: cash sweeps and a deposit, an intraday trade
-    whose Spanish Transaction Tax is refunded the next day, a purchase
-    filled in two executions, a purchase in USD settled through its
-    exchange legs, the fee refund promotion, a Spanish dividend, an
-    interest credit of zero, connectivity fees and a loose exchange.
-
-    Returns:
-        Data rows, each with twelve cell values.
-    """
-
-    def order_rows(
-        order: str, day: str, time: str, isin: str, lines: list[tuple[str, str, float]]
-    ) -> list[list[object]]:
-        """
-        Build the rows of one order, all sharing its ID, date and ISIN.
-
-        Args:
-            order: Order ID shared by the rows.
-            day: Date of the rows in ``dd-mm-yyyy`` format.
-            time: Time in ``HH:MM`` format.
-            isin: ISIN identifier of the instrument.
-            lines: Description, currency and amount of each row.
-
-        Returns:
-            The rows of the order.
-        """
-
-        return [
-            account_row(
-                description,
-                currency=currency,
-                amount=amount,
-                isin=isin,
-                order_id=order,
-                date_str=day,
-                time=time,
-            )
-            for description, currency, amount in lines
-        ]
-
-    cost = "Costes de transacción y/o externos de DEGIRO"
-    tax = "Spanish Transaction Tax"
-
-    return [
-        account_row(
-            "Transferir desde su Cuenta de Efectivo en flatexDEGIRO Bank: 500 EUR",
-            date_str="18-12-2026",
-            time="21:05",
-        ),
-        account_row(
-            "Degiro Cash Sweep Transfer",
-            currency="EUR",
-            amount=500.0,
-            date_str="18-12-2026",
-            time="21:05",
-        ),
-        account_row(
-            "Retención del dividendo",
-            currency="EUR",
-            amount=-6.16,
-            isin="ES0000000004",
-            date_str="04-12-2026",
-            time="08:15",
-        ),
-        account_row(
-            "Dividendo",
-            currency="EUR",
-            amount=32.4,
-            isin="ES0000000004",
-            date_str="04-12-2026",
-            time="08:15",
-        ),
-        account_row(
-            "Comisión de conectividad con el mercado 2026 (Euronext Paris - EPA)",
-            currency="EUR",
-            amount=-2.5,
-            date_str="01-12-2026",
-        ),
-        account_row(
-            tax,
-            currency="EUR",
-            amount=1.8,
-            isin="ES0000000002",
-            date_str="20-10-2026",
-            time="19:58",
-        ),
-        *order_rows(
-            "SELL-INTRADAY",
-            "19-10-2026",
-            "15:31",
-            "ES0000000002",
-            [
-                (cost, "EUR", -2.0),
-                ("Venta 20 Foo SA@45,38 EUR (ES0000000002)", "EUR", 907.6),
-            ],
-        ),
-        *order_rows(
-            "BUY-INTRADAY",
-            "19-10-2026",
-            "09:47",
-            "ES0000000002",
-            [
-                (tax, "EUR", -1.8),
-                (cost, "EUR", -2.0),
-                ("Compra 20 Foo SA@45,12 EUR (ES0000000002)", "EUR", -902.4),
-            ],
-        ),
-        account_row(
-            "Flatex Interest Income", currency="EUR", amount=0.0, date_str="01-10-2026"
-        ),
-        *order_rows(
-            "BUY-TWO-FILLS",
-            "12-05-2026",
-            "10:03",
-            "ES0000000003",
-            [
-                (tax, "EUR", -0.66),
-                (tax, "EUR", -0.66),
-                (cost, "EUR", -2.0),
-                ("Compra 9 Bar SA@36,4 EUR (ES0000000003)", "EUR", -327.6),
-                ("Compra 9 Bar SA@36,4 EUR (ES0000000003)", "EUR", -327.6),
-            ],
-        ),
-        account_row(
-            "Promoción DEGIRO reembolso",
-            currency="EUR",
-            amount=2.0,
-            date_str="08-04-2026",
-        ),
-        account_row(
-            "Comisión de conectividad con el mercado 2026 (Nasdaq - NDQ)",
-            currency="EUR",
-            amount=-2.5,
-            date_str="02-03-2026",
-        ),
-        *order_rows(
-            "BUY-USD",
-            "17-02-2026",
-            "16:42",
-            "CA0000000001",
-            [
-                ("Ingreso Cambio de Divisa", "USD", 249.0),
-                ("Retirada Cambio de Divisa", "EUR", -212.82),
-                (cost, "EUR", -2.0),
-                ("Compra 60 Baz Inc@4,15 USD (CA0000000001)", "USD", -249.0),
-            ],
-        ),
-        account_row(
-            "Ingreso Cambio de Divisa",
-            currency="EUR",
-            amount=0.01,
-            date_str="22-01-2026",
-            time="07:10",
-        ),
-        account_row(
-            "Retirada Cambio de Divisa",
-            currency="USD",
-            amount=-0.01,
-            date_str="22-01-2026",
-            time="07:10",
-        ),
-        account_row(
-            "flatex Deposit", currency="EUR", amount=3000.0, date_str="05-01-2026"
-        ),
-    ]
-
-
-def written_euros(rows: list[list[object]]) -> Decimal:
-    """
-    Add up the euros the rows move, apart from the cash movements
-    (deposits, withdrawals and sweeps), which alter no tax figure.
-
-    Args:
-        rows: Data rows, each with twelve cell values.
-
-    Returns:
-        Sum of the EUR amounts of the rows that are not cash movements.
-    """
-
-    return sum(
-        (
-            Decimal(str(row[8]))
-            for row in rows
-            if row[7] == "EUR"
-            and classify_description(str(row[5])) is not StatementRowKind.CASH_MOVEMENT
-        ),
-        Decimal(0),
-    )
-
-
-def statement_euros(statement: AccountStatement) -> Decimal:
-    """
-    Add up the euros of every concept the parsed statement carries, as
-    they move the cash: trades with their costs, dividends net of
-    withholding, other income, interest, connectivity fees and loose
-    currency exchanges.
-
-    Args:
-        statement: Parsed statement.
-
-    Returns:
-        Sum of the euros of the concepts of the statement.
-    """
-
-    concepts = [
-        *(op.amount_eur + op.fee_eur for op in statement.operations),
-        *(d.gross_eur - d.withholding_eur for d in statement.dividends),
-        *(item.amount_eur for item in statement.other_income),
-        *(amount for _, amount in statement.interest_entries),
-        *(c.eur_amount for c in statement.currency_conversions),
-        -connectivity_total(statement),
-    ]
-
-    return sum(concepts, Decimal(0))
 
 
 class TestStatementCoverage:
@@ -265,8 +46,8 @@ class TestStatementCoverage:
     """
 
     @pytest.mark.parametrize(
-        ("description", "expected"),
-        [
+        argnames=("description", "expected"),
+        argvalues=[
             ("Compra 10 Foo@10 EUR (ES0000000001)", StatementRowKind.OPERATION),
             ("Venta 10 Foo@10 EUR (ES0000000001)", StatementRowKind.OPERATION),
             ("Costes de transacción y/o externos de DEGIRO", StatementRowKind.FEE),
@@ -313,7 +94,7 @@ class TestStatementCoverage:
             None.
         """
 
-        assert classify_description(description) is expected
+        assert classify_description(description=description) is expected
 
     def test_unrecognized_rows_are_reported(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -335,12 +116,14 @@ class TestStatementCoverage:
 
         rows = [
             EUR_BUY,
-            account_row("Movimiento inventado", currency="EUR", amount=42.0),
+            account_row(
+                description="Movimiento inventado", currency="EUR", amount=42.0
+            ),
         ]
-        path = write_account_xlsx(tmp_path / "unknown.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "unknown.xlsx", rows=rows)
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_account_xlsx(path)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_account_xlsx(path=path)
 
         assert len(statement.unclassified_rows) == 1
         assert statement.unclassified_rows[0].description == "Movimiento inventado"
@@ -376,18 +159,20 @@ class TestStatementCoverage:
 
         rows = [
             account_row(
-                "Buy 10 Foo@10 EUR (ES0000000001)",
+                description="Buy 10 Foo@10 EUR (ES0000000001)",
                 currency="EUR",
                 amount=-100.0,
                 isin="ES0000000001",
                 order_id="ORD-1",
             ),
-            account_row("Dividend", currency="EUR", amount=9.0, isin="ES0000000021"),
+            account_row(
+                description="Dividend", currency="EUR", amount=9.0, isin="ES0000000021"
+            ),
         ]
-        path = write_account_xlsx(tmp_path / "english.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "english.xlsx", rows=rows)
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_account_xlsx(path)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_account_xlsx(path=path)
 
         assert statement.operations == ()
         assert statement.dividends == ()
@@ -412,17 +197,21 @@ class TestStatementCoverage:
 
         rows = [
             EUR_BUY,
-            account_row("Flatex Interest Income", currency="EUR", amount=4.5),
-            account_row("Flatex Interest Income", currency="EUR", amount=-1.25),
+            account_row(
+                description="Flatex Interest Income", currency="EUR", amount=4.5
+            ),
+            account_row(
+                description="Flatex Interest Income", currency="EUR", amount=-1.25
+            ),
         ]
-        path = write_account_xlsx(tmp_path / "interest.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "interest.xlsx", rows=rows)
 
-        statement = parse_account_xlsx(path)
+        statement = parse_account_xlsx(path=path)
 
         amounts = [amount for _, amount in statement.interest_entries]
 
-        assert sum(amount for amount in amounts if amount >= 0) == Decimal("4.5")
-        assert -sum(amount for amount in amounts if amount < 0) == Decimal("1.25")
+        assert sum(amount for amount in amounts if amount >= 0) == Decimal(value="4.5")
+        assert -sum(amount for amount in amounts if amount < 0) == Decimal(value="1.25")
 
     def test_promotions_are_collected_verbatim(self, tmp_path: Path) -> None:
         """
@@ -442,19 +231,19 @@ class TestStatementCoverage:
         rows = [
             EUR_BUY,
             account_row(
-                "Promoción DEGIRO bienvenida",
+                description="Promoción DEGIRO bienvenida",
                 currency="EUR",
                 amount=27.0,
                 date_str="03-04-2026",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "promo.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "promo.xlsx", rows=rows)
 
-        statement = parse_account_xlsx(path)
+        statement = parse_account_xlsx(path=path)
 
         assert len(statement.other_income) == 1
-        assert statement.other_income[0].amount_eur == Decimal("27")
-        assert statement.other_income[0].date == date(2026, 4, 3)
+        assert statement.other_income[0].amount_eur == Decimal(value="27")
+        assert statement.other_income[0].date == date(year=2026, month=4, day=3)
         assert statement.other_income[0].description == "Promoción DEGIRO bienvenida"
 
     def test_a_conversion_with_no_trade_is_reported(self, tmp_path: Path) -> None:
@@ -475,31 +264,31 @@ class TestStatementCoverage:
         rows = [
             EUR_BUY,
             account_row(
-                "Ingreso Cambio de Divisa",
+                description="Ingreso Cambio de Divisa",
                 currency="EUR",
                 amount=0.01,
                 date_str="22-01-2026",
                 time="07:10",
             ),
             account_row(
-                "Retirada Cambio de Divisa",
+                description="Retirada Cambio de Divisa",
                 currency="USD",
                 amount=-0.01,
                 date_str="22-01-2026",
                 time="07:10",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "loose_fx.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "loose_fx.xlsx", rows=rows)
 
-        statement = parse_account_xlsx(path)
+        statement = parse_account_xlsx(path=path)
 
         assert len(statement.currency_conversions) == 1
 
         conversion = statement.currency_conversions[0]
 
-        assert conversion.date == date(2026, 1, 22)
-        assert conversion.eur_amount == Decimal("0.01")
-        assert conversion.foreign_amount == Decimal("-0.01")
+        assert conversion.date == date(year=2026, month=1, day=22)
+        assert conversion.eur_amount == Decimal(value="0.01")
+        assert conversion.foreign_amount == Decimal(value="-0.01")
         assert conversion.foreign_currency == "USD"
 
     def test_a_conversion_that_settles_a_trade_is_not_reported_apart(
@@ -522,33 +311,33 @@ class TestStatementCoverage:
 
         rows = [
             account_row(
-                "Compra 1 Fake@23.40 USD (US0000000099)",
+                description="Compra 1 Fake@23.40 USD (US0000000099)",
                 currency="USD",
                 amount=-23.4,
                 isin="US0000000099",
                 order_id="ORD-FX",
             ),
             account_row(
-                "Ingreso Cambio de Divisa",
+                description="Ingreso Cambio de Divisa",
                 currency="USD",
                 amount=23.4,
                 isin="US0000000099",
                 order_id="ORD-FX",
             ),
             account_row(
-                "Retirada Cambio de Divisa",
+                description="Retirada Cambio de Divisa",
                 currency="EUR",
                 amount=-20.06,
                 isin="US0000000099",
                 order_id="ORD-FX",
             ),
         ]
-        path = write_account_xlsx(tmp_path / "trade_fx.xlsx", rows)
+        path = write_account_xlsx(path=tmp_path / "trade_fx.xlsx", rows=rows)
 
-        statement = parse_account_xlsx(path)
+        statement = parse_account_xlsx(path=path)
 
         assert statement.currency_conversions == ()
-        assert statement.operations[0].amount_eur == Decimal("-20.06")
+        assert statement.operations[0].amount_eur == Decimal(value="-20.06")
 
     def test_interest_that_names_an_instrument_is_still_income(
         self, tmp_path: Path
@@ -569,7 +358,7 @@ class TestStatementCoverage:
         rows = [
             EUR_BUY,
             account_row(
-                "Flatex Interest Income",
+                description="Flatex Interest Income",
                 currency="EUR",
                 amount=3.1,
                 isin="IE0000000001",
@@ -577,9 +366,11 @@ class TestStatementCoverage:
             ),
         ]
 
-        statement = parse_rows(tmp_path, rows)
+        statement = parse_rows(tmp_path=tmp_path, rows=rows)
 
-        assert statement.interest_entries == ((date(2026, 10, 1), Decimal("3.1")),)
+        assert statement.interest_entries == (
+            (date(year=2026, month=10, day=1), Decimal(value="3.1")),
+        )
 
     def test_a_promotion_with_an_order_id_is_still_reported(
         self, tmp_path: Path
@@ -599,16 +390,18 @@ class TestStatementCoverage:
         rows = [
             EUR_BUY,
             account_row(
-                "Promoción DEGIRO bienvenida",
+                description="Promoción DEGIRO bienvenida",
                 currency="EUR",
                 amount=20.0,
                 order_id="ORD-EUR",
             ),
         ]
 
-        statement = parse_rows(tmp_path, rows)
+        statement = parse_rows(tmp_path=tmp_path, rows=rows)
 
-        assert [item.amount_eur for item in statement.other_income] == [Decimal("20")]
+        assert [item.amount_eur for item in statement.other_income] == [
+            Decimal(value="20")
+        ]
         assert len(statement.operations) == 1
 
     def test_rows_that_no_operation_uses_are_reported(
@@ -631,7 +424,7 @@ class TestStatementCoverage:
         rows = [
             EUR_BUY,
             account_row(
-                "Costes de transacción y/o externos de DEGIRO",
+                description="Costes de transacción y/o externos de DEGIRO",
                 currency="EUR",
                 amount=-2.0,
                 isin="ES0000000009",
@@ -640,8 +433,8 @@ class TestStatementCoverage:
             ),
         ]
 
-        with caplog.at_level(logging.WARNING):
-            parse_rows(tmp_path, rows)
+        with caplog.at_level(level=logging.WARNING):
+            parse_rows(tmp_path=tmp_path, rows=rows)
 
         assert "1 fila(s) del extracto no forman parte" in caplog.text
         assert "de -2 EUR (05-05-2026)" in caplog.text
@@ -665,7 +458,7 @@ class TestStatementCoverage:
         rows = [
             EUR_BUY,
             account_row(
-                "Ingreso Cambio de Divisa",
+                description="Ingreso Cambio de Divisa",
                 currency="EUR",
                 amount=10.0,
                 date_str="22-01-2026",
@@ -673,8 +466,8 @@ class TestStatementCoverage:
             ),
         ]
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_rows(tmp_path, rows)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_rows(tmp_path=tmp_path, rows=rows)
 
         assert statement.currency_conversions == ()
         assert "22-01-2026 a las 07:10 solo tiene la fila" in caplog.text
@@ -704,26 +497,260 @@ class TestStatementCoverage:
 
         rows = realistic_statement_rows()
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_rows(tmp_path, rows)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_rows(tmp_path=tmp_path, rows=rows)
 
-        assert statement_euros(statement) == written_euros(rows)
+        assert statement_euros(statement=statement) == written_euros(rows=rows)
         assert "no forman parte" not in caplog.text
         assert "no se han podido clasificar" not in caplog.text
 
-        sales, lots = calculate_fifo(statement.operations)
+        sales, lots = calculate_fifo(operations=statement.operations)
 
         assert [(sale.isin, sale.gain_loss) for sale in sales] == [
-            ("ES0000000002", Decimal("1.20"))
+            ("ES0000000002", Decimal(value="1.20"))
         ]
         assert sum(lot.quantity for lot in lots["ES0000000003"]) == 18
         assert sum(lot.quantity for lot in lots["CA0000000001"]) == 60
         assert [
             (dividend.gross_eur, dividend.withholding_eur, dividend.domestic)
             for dividend in statement.dividends
-        ] == [(Decimal("32.4"), Decimal("6.16"), True)]
+        ] == [(Decimal(value="32.4"), Decimal(value="6.16"), True)]
         assert statement.other_income == ()
-        assert connectivity_total(statement) == Decimal("5")
+        assert connectivity_total(statement=statement) == Decimal(value="5")
         assert [c.eur_amount for c in statement.currency_conversions] == [
-            Decimal("0.01")
+            Decimal(value="0.01")
         ]
+
+
+def realistic_statement_rows() -> list[list[object]]:
+    """
+    Build a year of statement rows with the shapes of a real Degiro
+    export, newest first: cash sweeps and a deposit, an intraday trade
+    whose Spanish Transaction Tax is refunded the next day, a purchase
+    filled in two executions, a purchase in USD settled through its
+    exchange legs, the fee refund promotion, a Spanish dividend, an
+    interest credit of zero, connectivity fees and a loose exchange.
+
+    Returns:
+        Data rows, each with twelve cell values.
+    """
+
+    def order_rows(
+        order: str,
+        day: str,
+        time: str,
+        isin: str,
+        lines: list[tuple[str, str, float]],
+    ) -> list[list[object]]:
+        """
+        Build the rows of one order, all sharing its ID, date and ISIN.
+
+        Args:
+            order: Order ID shared by the rows.
+            day: Date of the rows in ``dd-mm-yyyy`` format.
+            time: Time in ``HH:MM`` format.
+            isin: ISIN identifier of the instrument.
+            lines: Description, currency and amount of each row.
+
+        Returns:
+            The rows of the order.
+        """
+
+        return [
+            account_row(
+                description=description,
+                currency=currency,
+                amount=amount,
+                isin=isin,
+                order_id=order,
+                date_str=day,
+                time=time,
+            )
+            for description, currency, amount in lines
+        ]
+
+    cost = "Costes de transacción y/o externos de DEGIRO"
+    tax = "Spanish Transaction Tax"
+
+    return [
+        account_row(
+            description=(
+                "Transferir desde su Cuenta de Efectivo en flatexDEGIRO Bank: 500 EUR"
+            ),
+            date_str="18-12-2026",
+            time="21:05",
+        ),
+        account_row(
+            description="Degiro Cash Sweep Transfer",
+            currency="EUR",
+            amount=500.0,
+            date_str="18-12-2026",
+            time="21:05",
+        ),
+        account_row(
+            description="Retención del dividendo",
+            currency="EUR",
+            amount=-6.16,
+            isin="ES0000000004",
+            date_str="04-12-2026",
+            time="08:15",
+        ),
+        account_row(
+            description="Dividendo",
+            currency="EUR",
+            amount=32.4,
+            isin="ES0000000004",
+            date_str="04-12-2026",
+            time="08:15",
+        ),
+        account_row(
+            description=(
+                "Comisión de conectividad con el mercado 2026 (Euronext Paris - EPA)"
+            ),
+            currency="EUR",
+            amount=-2.5,
+            date_str="01-12-2026",
+        ),
+        account_row(
+            description=tax,
+            currency="EUR",
+            amount=1.8,
+            isin="ES0000000002",
+            date_str="20-10-2026",
+            time="19:58",
+        ),
+        *order_rows(
+            order="SELL-INTRADAY",
+            day="19-10-2026",
+            time="15:31",
+            isin="ES0000000002",
+            lines=[
+                (cost, "EUR", -2.0),
+                ("Venta 20 Foo SA@45,38 EUR (ES0000000002)", "EUR", 907.6),
+            ],
+        ),
+        *order_rows(
+            order="BUY-INTRADAY",
+            day="19-10-2026",
+            time="09:47",
+            isin="ES0000000002",
+            lines=[
+                (tax, "EUR", -1.8),
+                (cost, "EUR", -2.0),
+                ("Compra 20 Foo SA@45,12 EUR (ES0000000002)", "EUR", -902.4),
+            ],
+        ),
+        account_row(
+            description="Flatex Interest Income",
+            currency="EUR",
+            amount=0.0,
+            date_str="01-10-2026",
+        ),
+        *order_rows(
+            order="BUY-TWO-FILLS",
+            day="12-05-2026",
+            time="10:03",
+            isin="ES0000000003",
+            lines=[
+                (tax, "EUR", -0.66),
+                (tax, "EUR", -0.66),
+                (cost, "EUR", -2.0),
+                ("Compra 9 Bar SA@36,4 EUR (ES0000000003)", "EUR", -327.6),
+                ("Compra 9 Bar SA@36,4 EUR (ES0000000003)", "EUR", -327.6),
+            ],
+        ),
+        account_row(
+            description="Promoción DEGIRO reembolso",
+            currency="EUR",
+            amount=2.0,
+            date_str="08-04-2026",
+        ),
+        account_row(
+            description="Comisión de conectividad con el mercado 2026 (Nasdaq - NDQ)",
+            currency="EUR",
+            amount=-2.5,
+            date_str="02-03-2026",
+        ),
+        *order_rows(
+            order="BUY-USD",
+            day="17-02-2026",
+            time="16:42",
+            isin="CA0000000001",
+            lines=[
+                ("Ingreso Cambio de Divisa", "USD", 249.0),
+                ("Retirada Cambio de Divisa", "EUR", -212.82),
+                (cost, "EUR", -2.0),
+                ("Compra 60 Baz Inc@4,15 USD (CA0000000001)", "USD", -249.0),
+            ],
+        ),
+        account_row(
+            description="Ingreso Cambio de Divisa",
+            currency="EUR",
+            amount=0.01,
+            date_str="22-01-2026",
+            time="07:10",
+        ),
+        account_row(
+            description="Retirada Cambio de Divisa",
+            currency="USD",
+            amount=-0.01,
+            date_str="22-01-2026",
+            time="07:10",
+        ),
+        account_row(
+            description="flatex Deposit",
+            currency="EUR",
+            amount=3000.0,
+            date_str="05-01-2026",
+        ),
+    ]
+
+
+def written_euros(rows: list[list[object]]) -> Decimal:
+    """
+    Add up the euros the rows move, apart from the cash movements
+    (deposits, withdrawals and sweeps), which alter no tax figure.
+
+    Args:
+        rows: Data rows, each with twelve cell values.
+
+    Returns:
+        Sum of the EUR amounts of the rows that are not cash movements.
+    """
+
+    return sum(
+        (
+            Decimal(value=str(object=row[8]))
+            for row in rows
+            if row[7] == "EUR"
+            and classify_description(description=str(object=row[5]))
+            is not StatementRowKind.CASH_MOVEMENT
+        ),
+        start=Decimal(value=0),
+    )
+
+
+def statement_euros(statement: AccountStatement) -> Decimal:
+    """
+    Add up the euros of every concept the parsed statement carries, as
+    they move the cash: trades with their costs, dividends net of
+    withholding, other income, interest, connectivity fees and loose
+    currency exchanges.
+
+    Args:
+        statement: Parsed statement.
+
+    Returns:
+        Sum of the euros of the concepts of the statement.
+    """
+
+    concepts = [
+        *(op.amount_eur + op.fee_eur for op in statement.operations),
+        *(d.gross_eur - d.withholding_eur for d in statement.dividends),
+        *(item.amount_eur for item in statement.other_income),
+        *(amount for _, amount in statement.interest_entries),
+        *(c.eur_amount for c in statement.currency_conversions),
+        -connectivity_total(statement=statement),
+    ]
+
+    return sum(concepts, start=Decimal(value=0))

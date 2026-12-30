@@ -2,41 +2,22 @@
 Double-taxation deduction for the withholdings taken abroad on
 dividends (art. 80 LIRPF), capped by the treaty rate and by the average
 effective rate of the savings base.
-
-Attributes:
-    VERIFIED_TREATY_CAPS: Maximum withholding on ordinary portfolio
-        dividends that the treaty allows the source country to keep,
-        keyed by the ISIN country prefix. The US rate is the general
-        15% of the Spain-US treaty as amended in force since 27
-        November 2019, per the AEAT treaty table. Its exceptions
-        (dividends between companies, exempt cases) are not modelled,
-        and the cap applies to dividends only, not to any other US
-        income.
-    DEFAULT_TREATY_CAP: Cap applied to a country missing from
-        ``VERIFIED_TREATY_CAPS``. It is the usual rate on portfolio
-        dividends of the Spanish treaties, not verified for the country
-        in question, so the report names every country it was used
-        for.
-    RATE_QUANTIZE: Percentage places the average effective rate is
-        expressed with (manual 2025, chapter 18: "se expresará con dos
-        decimales"). The worked example of the manual truncates the
-        rate (17.1088 gives 17,10 %), so it is cut, not rounded.
 """
 
 # Standard libraries
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
-from typing import Final
 
 # Own modules
+from degiro_renta.calculation.dividends import foreign_withholdings
+from degiro_renta.constants.fiscal import (
+    DEFAULT_TREATY_CAP,
+    RATE_QUANTIZE,
+    VERIFIED_TREATY_CAPS,
+)
+from degiro_renta.constants.money import ZERO
 from degiro_renta.domain.income import DividendIncome
-from degiro_renta.domain.money import ZERO, to_cents
-
-VERIFIED_TREATY_CAPS: Final[dict[str, Decimal]] = {"US": Decimal("0.15")}
-
-DEFAULT_TREATY_CAP: Final[Decimal] = Decimal("0.15")
-
-RATE_QUANTIZE: Final[Decimal] = Decimal("0.01")
+from degiro_renta.domain.money import to_cents
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -45,7 +26,6 @@ class ForeignCredit:
     Double-taxation deduction for withholdings taken abroad (art. 80).
 
     Attributes:
-        withheld: Foreign withholdings practised, in EUR.
         creditable: Part of them within the treaty cap, in EUR.
         deduction: Deduction applied to the quota, the lower of the
             creditable amount and the limit of art. 80.1.b, in EUR.
@@ -56,7 +36,6 @@ class ForeignCredit:
         unverified_countries: Countries capped with the default rate.
     """
 
-    withheld: Decimal
     creditable: Decimal
     deduction: Decimal
     excess: Decimal
@@ -88,7 +67,7 @@ def calculate_foreign_credit(
 
     foreign = [dividend for dividend in dividends if not dividend.domestic]
 
-    withheld = sum((d.withholding_eur for d in foreign), ZERO)
+    withheld = foreign_withholdings(dividends=dividends)
     creditable = ZERO
     unverified: set[str] = set()
 
@@ -102,24 +81,23 @@ def calculate_foreign_credit(
 
         creditable += min(dividend.withholding_eur, cap * dividend.gross_eur)
 
-    creditable = to_cents(creditable)
-    taxed_abroad = min(sum((d.gross_eur for d in foreign), ZERO), savings_total)
+    creditable = to_cents(value=creditable)
+    taxed_abroad = min(sum((d.gross_eur for d in foreign), start=ZERO), savings_total)
 
     if savings_total <= 0 or taxed_abroad <= 0:
         limit = ZERO
     else:
         rate = (quota / savings_total * 100).quantize(
-            RATE_QUANTIZE, rounding=ROUND_DOWN
+            exp=RATE_QUANTIZE, rounding=ROUND_DOWN
         )
-        limit = to_cents(taxed_abroad * rate / 100)
+        limit = to_cents(value=taxed_abroad * rate / 100)
 
     deduction = min(creditable, limit)
 
     return ForeignCredit(
-        withheld=withheld,
         creditable=creditable,
         deduction=deduction,
-        excess=to_cents(withheld - creditable),
+        excess=to_cents(value=withheld - creditable),
         unused_limit=creditable - deduction,
         unverified_countries=tuple(sorted(unverified)),
     )

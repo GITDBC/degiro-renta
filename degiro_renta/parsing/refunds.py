@@ -11,8 +11,8 @@ from decimal import Decimal
 from typing import Final
 
 # Own modules
+from degiro_renta.constants.money import EUR, ZERO
 from degiro_renta.domain.income import OtherIncome
-from degiro_renta.domain.money import EUR, ZERO
 from degiro_renta.domain.statement import StatementRowKind
 from degiro_renta.parsing.descriptions import (
     classify_description,
@@ -21,7 +21,98 @@ from degiro_renta.parsing.descriptions import (
 from degiro_renta.parsing.rows import AccountRow, GroupKey
 from degiro_renta.parsing.values import parse_date
 
-_LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
+_LOGGER: Final[logging.Logger] = logging.getLogger(name=__name__)
+
+
+def apply_fee_refunds(
+    groups: dict[GroupKey, list[AccountRow]],
+    refunds: list[tuple[date, Decimal, str]],
+) -> list[OtherIncome]:
+    """
+    Subtract the refunds of transaction costs from the costs they repay.
+
+    A refund of what was paid is not an income, because the expense was
+    smaller (art. 35.1.b and 35.2 LIRPF, which count only what the buyer
+    or the seller paid). Degiro's promotion repays the first transaction
+    costs of the account, so each refund takes the oldest costs charged
+    up to its date that it has not repaid yet, and the rows are
+    corrected in place before the operations are built from them.
+
+    Args:
+        groups: Rows of the statement grouped per order.
+        refunds: Refunds credited, as date, amount and description.
+
+    Returns:
+        What no cost was left to repay, as other income to be reviewed.
+
+    Raises:
+        ValueError: If a date in the sheet is not valid.
+    """
+
+    costs = sorted(
+        (
+            row
+            for rows in groups.values()
+            for row in rows
+            if is_transaction_cost_row(description=row["description"])
+            and row["currency"] == EUR
+        ),
+        key=lambda row: (parse_date(text=row["date"]), row["time"]),
+    )
+    unrepaid: list[OtherIncome] = []
+
+    for day, amount, description in sorted(refunds, key=lambda refund: refund[0]):
+        remaining, repaid = _repay(costs=costs, day=day, amount=amount)
+        _warn_on_refund(
+            description=description,
+            day=day,
+            amount=amount,
+            subtracted=amount - remaining,
+            repaid=repaid,
+        )
+
+        if remaining > ZERO:
+            unrepaid.append(
+                OtherIncome(date=day, description=description, amount_eur=remaining)
+            )
+
+    return unrepaid
+
+
+def apply_charge_refunds(groups: dict[GroupKey, list[AccountRow]]) -> None:
+    """
+    Subtract the refunds of the fees and taxes of an instrument from the
+    charges they pay back, and remove their groups. A fee or tax that is
+    refunded was not finally paid, so it is not part of the acquisition
+    value or a cost of the transmission (art. 35.1.b and 35.2 LIRPF,
+    which count what the buyer or the seller paid). The charge rows are
+    corrected in place before the operations are built from them.
+
+    Args:
+        groups: Rows of the statement grouped per order. The refund
+            groups are removed from it.
+
+    Returns:
+        None.
+
+    Raises:
+        ValueError: If a date in the sheet is not valid.
+    """
+
+    refund_keys = [
+        key
+        for key, rows in groups.items()
+        if _is_charge_refund_group(key=key, rows=rows)
+    ]
+
+    for key in refund_keys:
+        for refund in groups.pop(key):
+            charge = _charge_to_repay(groups=groups, refund=refund)
+
+            if charge is not None:
+                charge["variation"] += refund["variation"]
+
+            _warn_on_charge_refund(refund=refund, repaid=charge is not None)
 
 
 def _repay(costs: list[AccountRow], day: date, amount: Decimal) -> tuple[Decimal, int]:
@@ -46,7 +137,7 @@ def _repay(costs: list[AccountRow], day: date, amount: Decimal) -> tuple[Decimal
     repaid = 0
 
     for row in costs:
-        if remaining <= ZERO or parse_date(row["date"]) > day:
+        if remaining <= ZERO or parse_date(text=row["date"]) > day:
             break
 
         charged = -row["variation"]
@@ -79,7 +170,7 @@ def _warn_on_refund(
         None.
     """
 
-    credited = day.strftime("%d-%m-%Y")
+    credited = day.strftime(format="%d-%m-%Y")
     left = amount - subtracted
 
     if subtracted <= ZERO:
@@ -114,54 +205,6 @@ def _warn_on_refund(
         )
 
 
-def apply_fee_refunds(
-    groups: dict[GroupKey, list[AccountRow]],
-    refunds: list[tuple[date, Decimal, str]],
-) -> list[OtherIncome]:
-    """
-    Subtract the refunds of transaction costs from the costs they repay.
-
-    A refund of what was paid is not an income, because the expense was
-    smaller (art. 35.1.b and 35.2 LIRPF, which count only what the buyer
-    or the seller paid). Degiro's promotion repays the first transaction
-    costs of the account, so each refund takes the oldest costs charged
-    up to its date that it has not repaid yet, and the rows are
-    corrected in place before the operations are built from them.
-
-    Args:
-        groups: Rows of the statement grouped per order.
-        refunds: Refunds credited, as date, amount and description.
-
-    Returns:
-        What no cost was left to repay, as other income to be reviewed.
-
-    Raises:
-        ValueError: If a date in the sheet is not valid.
-    """
-
-    costs = sorted(
-        (
-            row
-            for rows in groups.values()
-            for row in rows
-            if is_transaction_cost_row(row["description"]) and row["currency"] == EUR
-        ),
-        key=lambda row: (parse_date(row["date"]), row["time"]),
-    )
-    unrepaid: list[OtherIncome] = []
-
-    for day, amount, description in sorted(refunds, key=lambda refund: refund[0]):
-        remaining, repaid = _repay(costs, day, amount)
-        _warn_on_refund(description, day, amount, amount - remaining, repaid)
-
-        if remaining > ZERO:
-            unrepaid.append(
-                OtherIncome(date=day, description=description, amount_eur=remaining)
-            )
-
-    return unrepaid
-
-
 def _is_charge_refund_group(key: GroupKey, rows: list[AccountRow]) -> bool:
     """
     Tell whether a group only holds refunds of charges of an instrument.
@@ -182,7 +225,7 @@ def _is_charge_refund_group(key: GroupKey, rows: list[AccountRow]) -> bool:
     """
 
     return isinstance(key, tuple) and all(
-        classify_description(row["description"]) is StatementRowKind.FEE
+        classify_description(description=row["description"]) is StatementRowKind.FEE
         and row["variation"] > ZERO
         for row in rows
     )
@@ -208,7 +251,7 @@ def _charge_to_repay(
         ValueError: If the date of a row is not valid.
     """
 
-    day = parse_date(refund["date"])
+    day = parse_date(text=refund["date"])
     charges = [
         row
         for rows in groups.values()
@@ -217,48 +260,14 @@ def _charge_to_repay(
         and row["description"] == refund["description"]
         and row["currency"] == refund["currency"]
         and -row["variation"] == refund["variation"]
-        and parse_date(row["date"]) <= day
+        and parse_date(text=row["date"]) <= day
     ]
 
     return max(
         charges,
-        key=lambda row: (parse_date(row["date"]), row["time"]),
+        key=lambda row: (parse_date(text=row["date"]), row["time"]),
         default=None,
     )
-
-
-def apply_charge_refunds(groups: dict[GroupKey, list[AccountRow]]) -> None:
-    """
-    Subtract the refunds of the fees and taxes of an instrument from the
-    charges they pay back, and remove their groups. A fee or tax that is
-    refunded was not finally paid, so it is not part of the acquisition
-    value or a cost of the transmission (art. 35.1.b and 35.2 LIRPF,
-    which count what the buyer or the seller paid). The charge rows are
-    corrected in place before the operations are built from them.
-
-    Args:
-        groups: Rows of the statement grouped per order. The refund
-            groups are removed from it.
-
-    Returns:
-        None.
-
-    Raises:
-        ValueError: If a date in the sheet is not valid.
-    """
-
-    refund_keys = [
-        key for key, rows in groups.items() if _is_charge_refund_group(key, rows)
-    ]
-
-    for key in refund_keys:
-        for refund in groups.pop(key):
-            charge = _charge_to_repay(groups, refund)
-
-            if charge is not None:
-                charge["variation"] += refund["variation"]
-
-            _warn_on_charge_refund(refund, repaid=charge is not None)
 
 
 def _warn_on_charge_refund(refund: AccountRow, *, repaid: bool) -> None:

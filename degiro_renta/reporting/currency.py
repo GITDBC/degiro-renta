@@ -33,28 +33,28 @@ def render_currency_gains(console: Console, data: ReportData) -> None:
         return
 
     print_section(
-        console,
-        "Ganancias y pérdidas por cambio de divisa",
-        "FIFO por divisa sobre los cambios sin operación asociada, "
+        console=console,
+        title="Ganancias y pérdidas por cambio de divisa",
+        caption="FIFO por divisa sobre los cambios sin operación asociada, "
         "imputados al convertir (arts. 33.1 y 14.2.e LIRPF)",
     )
 
     table = new_table()
-    table.add_column("Fecha")
-    table.add_column("Divisa")
-    table.add_column("Unidades", justify="right")
-    table.add_column("Transmitido EUR", justify="right")
-    table.add_column("Coste EUR", justify="right")
-    table.add_column("G/P", justify="right")
+    table.add_column(header="Fecha")
+    table.add_column(header="Divisa")
+    table.add_column(header="Unidades", justify="right")
+    table.add_column(header="Transmitido EUR", justify="right")
+    table.add_column(header="Coste EUR", justify="right")
+    table.add_column(header="G/P", justify="right")
 
     for gain in data.currency_gains:
         table.add_row(
-            format_date(gain.date),
+            format_date(value=gain.date),
             gain.currency,
-            format_decimal(gain.units),
-            format_decimal(gain.proceeds_eur),
-            format_decimal(gain.cost_eur),
-            signed_amount(gain.gain_eur),
+            format_decimal(value=gain.units),
+            format_decimal(value=gain.proceeds_eur),
+            format_decimal(value=gain.cost_eur),
+            signed_amount(value=gain.gain_eur),
         )
 
     console.print(table)
@@ -78,24 +78,24 @@ def render_unvalued_operations(console: Console, data: ReportData) -> None:
         return
 
     print_section(
-        console,
-        "Operaciones excluidas por no tener contravalor en EUR",
-        "El extracto no trae el cambio de divisa de estas órdenes",
+        console=console,
+        title="Operaciones excluidas por no tener contravalor en EUR",
+        caption="El extracto no trae el cambio de divisa de estas órdenes",
     )
 
     table = new_table()
-    table.add_column("Fecha")
-    table.add_column("ISIN")
-    table.add_column("Concepto", max_width=44, overflow="ellipsis")
-    table.add_column("Importe", justify="right")
-    table.add_column("Divisa")
+    table.add_column(header="Fecha")
+    table.add_column(header="ISIN")
+    table.add_column(header="Concepto", max_width=44, overflow="ellipsis")
+    table.add_column(header="Importe", justify="right")
+    table.add_column(header="Divisa")
 
     for operation in data.unvalued_operations:
         table.add_row(
-            format_date(operation.date),
+            format_date(value=operation.date),
             operation.isin,
             operation.description,
-            format_decimal(operation.amount),
+            format_decimal(value=operation.amount),
             operation.currency,
         )
 

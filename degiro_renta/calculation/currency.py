@@ -11,10 +11,11 @@ from decimal import Decimal
 from typing import Final
 
 # Own modules
+from degiro_renta.constants.money import ZERO
 from degiro_renta.domain.currency import CurrencyConversion, CurrencyGain
-from degiro_renta.domain.money import ZERO, to_cents
+from degiro_renta.domain.money import to_cents
 
-_LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
+_LOGGER: Final[logging.Logger] = logging.getLogger(name=__name__)
 
 
 @dataclass(kw_only=True)
@@ -29,41 +30,6 @@ class _ForeignLot:
 
     units: Decimal
     cost_eur: Decimal
-
-
-def _consume_units(
-    queue: deque[_ForeignLot], units: Decimal
-) -> tuple[Decimal, Decimal]:
-    """
-    Take units of a currency FIFO from its lots and add up their cost.
-
-    Args:
-        queue: Lots of the currency still held, oldest first. They are
-            consumed in place.
-        units: Units of the currency disposed of.
-
-    Returns:
-        Tuple containing:
-            - Euro cost of the units taken, unrounded.
-            - Units that no lot covered, zero when every unit had a
-              cost.
-    """
-
-    remaining = units
-    cost = ZERO
-
-    while remaining > 0 and queue:
-        lot = queue[0]
-        used = min(remaining, lot.units)
-        cost += lot.cost_eur * used / lot.units
-        lot.cost_eur -= lot.cost_eur * used / lot.units
-        lot.units -= used
-        remaining -= used
-
-        if lot.units == 0:
-            queue.popleft()
-
-    return cost, remaining
 
 
 def calculate_currency_gains(
@@ -108,7 +74,7 @@ def calculate_currency_gains(
             continue
 
         disposed = -conversion.foreign_amount
-        cost, remaining = _consume_units(lots[currency], disposed)
+        cost, remaining = _consume_units(queue=lots[currency], units=disposed)
 
         if remaining > 0:
             _LOGGER.warning(
@@ -129,10 +95,46 @@ def calculate_currency_gains(
                 date=conversion.date,
                 currency=currency,
                 units=costed,
-                proceeds_eur=to_cents(proceeds),
-                cost_eur=to_cents(cost),
-                gain_eur=to_cents(proceeds - cost),
+                proceeds_eur=to_cents(value=proceeds),
+                cost_eur=to_cents(value=cost),
+                gain_eur=to_cents(value=proceeds - cost),
             )
         )
 
     return tuple(gains)
+
+
+def _consume_units(
+    queue: deque[_ForeignLot], units: Decimal
+) -> tuple[Decimal, Decimal]:
+    """
+    Take units of a currency FIFO from its lots and add up their cost.
+
+    Args:
+        queue: Lots of the currency still held, oldest first. They are
+            consumed in place.
+        units: Units of the currency disposed of.
+
+    Returns:
+        Tuple containing:
+            - Euro cost of the units taken, unrounded.
+            - Units that no lot covered, zero when every unit had a
+              cost.
+    """
+
+    remaining = units
+    cost = ZERO
+
+    while remaining > 0 and queue:
+        lot = queue[0]
+        used = min(remaining, lot.units)
+        share = lot.cost_eur * used / lot.units
+        cost += share
+        lot.cost_eur -= share
+        lot.units -= used
+        remaining -= used
+
+        if lot.units == 0:
+            queue.popleft()
+
+    return cost, remaining

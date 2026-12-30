@@ -48,7 +48,7 @@ indent-width = 4
 extend-exclude = [".venv", ".uv-cache"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "PL", "UP", "N", "B", "I"]
+select = ["E", "F", "W", "PL", "UP", "N", "B", "I", "RUF022"]
 ignore = [
     "PLC0415",
     "PLR0912",

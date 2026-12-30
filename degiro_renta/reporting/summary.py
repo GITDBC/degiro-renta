@@ -20,6 +20,65 @@ from degiro_renta.reporting.helpers import (
 )
 
 
+def render_summary(console: Console, data: ReportData) -> None:
+    """
+    Render the savings base, the quota and the net return in one table.
+
+    Args:
+        console: Rich console the report is printed to.
+        data: Report data of the exercise.
+
+    Returns:
+        None.
+    """
+
+    print_section(
+        console=console,
+        title="Resumen fiscal",
+        caption="Estimación con la escala del ahorro (arts. 66 y 76 LIRPF)",
+    )
+
+    table = new_table()
+    table.add_column(header="Concepto")
+    table.add_column(header="EUR", justify="right")
+
+    _add_savings_base_rows(table=table, data=data)
+    _add_quota_rows(table=table, data=data)
+    _add_net_return_rows(table=table, data=data)
+
+    console.print(table)
+
+    savings = data.savings_base
+
+    if data.wash_sale_adjustment or data.currency_gain_loss:
+        print_bullet(
+            console=console,
+            text=f"Ganancias y pérdidas patrimoniales: ventas "
+            f"{format_decimal(value=data.sales_gain_loss)} EUR; regla de los dos "
+            f"meses {format_decimal(value=data.wash_sale_adjustment)} EUR; cambios de "
+            f"divisa {format_decimal(value=data.currency_gain_loss)} EUR.",
+            style="dim",
+        )
+
+    if savings.offset_applied > 0:
+        offset = format_decimal(value=savings.offset_applied)
+        print_bullet(
+            console=console,
+            text=f"Compensación de pérdidas del ejercicio con rendimientos (límite "
+            f"del 25 %, art. 49 LIRPF): -{offset} EUR.",
+            style="dim",
+        )
+
+    if savings.capital_income_offset > 0:
+        offset = format_decimal(value=savings.capital_income_offset)
+        print_bullet(
+            console=console,
+            text=f"Compensación de rendimientos negativos del ejercicio con "
+            f"ganancias (límite del 25 %, art. 49 LIRPF): -{offset} EUR.",
+            style="dim",
+        )
+
+
 def _add_savings_base_rows(table: Table, data: ReportData) -> None:
     """
     Add the integration of the two blocks of art. 49 into the base.
@@ -38,19 +97,21 @@ def _add_savings_base_rows(table: Table, data: ReportData) -> None:
 
     savings = data.savings_base
 
-    table.add_row("Dividendos (bruto)", format_decimal(savings.dividend_income))
+    table.add_row("Dividendos (bruto)", format_decimal(value=savings.dividend_income))
 
     if savings.interest_income:
-        table.add_row("Intereses de la cuenta", format_decimal(savings.interest_income))
+        table.add_row(
+            "Intereses de la cuenta", format_decimal(value=savings.interest_income)
+        )
 
     if savings.debt_income:
         table.add_row(
-            "Activos financieros (art. 25.2)", format_decimal(savings.debt_income)
+            "Activos financieros (art. 25.2)", format_decimal(value=savings.debt_income)
         )
 
     table.add_row(
         "Ganancias y pérdidas patrimoniales del ejercicio",
-        format_decimal(savings.capital_gains),
+        format_decimal(value=savings.capital_gains),
     )
 
     carried = savings.carryforward_losses + savings.capital_income_carryforward
@@ -58,24 +119,25 @@ def _add_savings_base_rows(table: Table, data: ReportData) -> None:
     if carried > 0:
         table.add_row(
             "Saldo negativo no integrado (pasa a ejercicios siguientes)",
-            format_decimal(carried),
+            format_decimal(value=carried),
         )
 
     if savings.prior_gains_losses_applied > 0:
         table.add_row(
             "Pérdidas patrimoniales de ejercicios anteriores (art. 49)",
-            format_decimal(-savings.prior_gains_losses_applied),
+            format_decimal(value=-savings.prior_gains_losses_applied),
         )
 
     if savings.prior_capital_income_applied > 0:
         table.add_row(
             "Rendimientos negativos de ejercicios anteriores (art. 49)",
-            format_decimal(-savings.prior_capital_income_applied),
+            format_decimal(value=-savings.prior_capital_income_applied),
         )
 
     table.add_section()
     table.add_row(
-        bold_text("BASE DEL AHORRO"), bold_text(format_decimal(savings.total))
+        bold_text(text="BASE DEL AHORRO"),
+        bold_text(text=format_decimal(value=savings.total)),
     )
 
 
@@ -102,25 +164,29 @@ def _add_quota_rows(table: Table, data: ReportData) -> None:
 
     for bracket in brackets:
         table.add_row(
-            f"Cuota {bracket.rate * 100:.0f} % sobre {format_decimal(bracket.base)}",
-            format_decimal(bracket.quota),
+            f"Cuota {bracket.rate * 100:.0f} % sobre "
+            f"{format_decimal(value=bracket.base)}",
+            format_decimal(value=bracket.quota),
         )
 
     table.add_row(
-        bold_text("CUOTA ESTIMADA"),
-        bold_text(format_decimal(total_quota(brackets)), "bold yellow"),
+        bold_text(text="CUOTA ESTIMADA"),
+        bold_text(
+            text=format_decimal(value=total_quota(brackets=brackets)),
+            style="bold yellow",
+        ),
     )
 
     if data.foreign_deduction > 0:
         table.add_row(
             "Deducción por doble imposición (art. 80)",
-            format_decimal(-data.foreign_deduction),
+            format_decimal(value=-data.foreign_deduction),
         )
 
     if data.domestic_withholdings > 0:
         table.add_row(
             "Retenciones españolas (pago a cuenta)",
-            format_decimal(-data.domestic_withholdings),
+            format_decimal(value=-data.domestic_withholdings),
         )
 
     if data.quota_to_pay is None or not (brackets or data.quota_to_pay):
@@ -130,8 +196,10 @@ def _add_quota_rows(table: Table, data: ReportData) -> None:
     color = "yellow" if to_pay else "green"
 
     table.add_row(
-        bold_text("A INGRESAR" if to_pay else "A DEVOLVER"),
-        bold_text(format_decimal(abs(data.quota_to_pay)), f"bold {color}"),
+        bold_text(text="A INGRESAR" if to_pay else "A DEVOLVER"),
+        bold_text(
+            text=format_decimal(value=abs(data.quota_to_pay)), style=f"bold {color}"
+        ),
     )
 
 
@@ -160,10 +228,12 @@ def _add_net_return_rows(table: Table, data: ReportData) -> None:
 
     table.add_section()
     table.add_row(
-        "Resultado antes de impuestos y gastos", format_decimal(data.realized_result)
+        "Resultado antes de impuestos y gastos",
+        format_decimal(value=data.realized_result),
     )
     table.add_row(
-        "Cuota estimada tras deducciones", format_decimal(-data.quota_after_credit)
+        "Cuota estimada tras deducciones",
+        format_decimal(value=-data.quota_after_credit),
     )
 
     costs = (
@@ -174,68 +244,10 @@ def _add_net_return_rows(table: Table, data: ReportData) -> None:
 
     for label, amount in costs:
         if amount > 0:
-            table.add_row(label, format_decimal(-amount))
+            table.add_row(label, format_decimal(value=-amount))
 
     table.add_section()
     table.add_row(
-        bold_text("RENTABILIDAD NETA REAL"), signed_amount(data.net_return, bold=True)
+        bold_text(text="RENTABILIDAD NETA REAL"),
+        signed_amount(value=data.net_return, bold=True),
     )
-
-
-def render_summary(console: Console, data: ReportData) -> None:
-    """
-    Render the savings base, the quota and the net return in one table.
-
-    Args:
-        console: Rich console the report is printed to.
-        data: Report data of the exercise.
-
-    Returns:
-        None.
-    """
-
-    print_section(
-        console,
-        "Resumen fiscal",
-        "Estimación con la escala del ahorro (arts. 66 y 76 LIRPF)",
-    )
-
-    table = new_table()
-    table.add_column("Concepto")
-    table.add_column("EUR", justify="right")
-
-    _add_savings_base_rows(table, data)
-    _add_quota_rows(table, data)
-    _add_net_return_rows(table, data)
-
-    console.print(table)
-
-    savings = data.savings_base
-
-    if data.wash_sale_adjustment or data.currency_gain_loss:
-        print_bullet(
-            console,
-            f"Ganancias y pérdidas patrimoniales: ventas "
-            f"{format_decimal(data.sales_gain_loss)} EUR; regla de los dos "
-            f"meses {format_decimal(data.wash_sale_adjustment)} EUR; cambios de "
-            f"divisa {format_decimal(data.currency_gain_loss)} EUR.",
-            style="dim",
-        )
-
-    if savings.offset_applied > 0:
-        offset = format_decimal(savings.offset_applied)
-        print_bullet(
-            console,
-            f"Compensación de pérdidas del ejercicio con rendimientos (límite "
-            f"del 25 %, art. 49 LIRPF): -{offset} EUR.",
-            style="dim",
-        )
-
-    if savings.capital_income_offset > 0:
-        offset = format_decimal(savings.capital_income_offset)
-        print_bullet(
-            console,
-            f"Compensación de rendimientos negativos del ejercicio con "
-            f"ganancias (límite del 25 %, art. 49 LIRPF): -{offset} EUR.",
-            style="dim",
-        )

@@ -3,9 +3,6 @@ Entry point of the report, which prints the title, the notes about the
 statement and every section of one exercise in order.
 
 Attributes:
-    Renderer: Function that prints one section of the report.
-    NoticeBuilder: Function that builds the notes the report raises
-        itself.
     NOTICE_BUILDERS: Notes the report raises itself, in the order they
         are listed.
     SECTIONS: Sections in the order the report prints them. Sales,
@@ -14,7 +11,7 @@ Attributes:
 """
 
 # Standard libraries
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Final
 
 # 3pps
@@ -28,7 +25,12 @@ from degiro_renta.reporting.currency import (
     render_unvalued_operations,
 )
 from degiro_renta.reporting.foreign_assets import foreign_assets_notices
-from degiro_renta.reporting.helpers import Notice, bullet_grid
+from degiro_renta.reporting.helpers import (
+    Notice,
+    NoticeBuilder,
+    Renderer,
+    bullet_grid,
+)
 from degiro_renta.reporting.income import (
     other_income_notices,
     render_dividends,
@@ -45,9 +47,6 @@ from degiro_renta.reporting.savings import (
 )
 from degiro_renta.reporting.summary import render_summary
 from degiro_renta.reporting.wash_sale import render_wash_sales, wash_sale_notices
-
-type Renderer = Callable[[Console, ReportData], None]
-type NoticeBuilder = Callable[[ReportData], list[Notice]]
 
 NOTICE_BUILDERS: Final[tuple[NoticeBuilder, ...]] = (
     wash_sale_notices,
@@ -95,7 +94,9 @@ def print_notices(console: Console, notices: Sequence[Notice]) -> None:
         console.print()
         console.print(
             bullet_grid(
-                [(item.message, "red" if item.severe else "yellow") for item in items]
+                items=[
+                    (item.message, "red" if item.severe else "yellow") for item in items
+                ]
             )
         )
 
@@ -128,13 +129,16 @@ def print_report(
     exercise = f" — EJERCICIO {data.year}" if data.year is not None else ""
 
     console.print(
-        Rule(f"[bold]INFORME FISCAL — BASE DEL AHORRO (IRPF España){exercise}[/bold]")
+        Rule(
+            title="[bold]INFORME FISCAL — BASE DEL AHORRO (IRPF España)"
+            f"{exercise}[/bold]"
+        )
     )
 
-    report_notices = [item for build in NOTICE_BUILDERS for item in build(data)]
-    print_notices(console, [*notices, *report_notices])
+    report_notices = [item for build in NOTICE_BUILDERS for item in build(data=data)]
+    print_notices(console=console, notices=[*notices, *report_notices])
 
     for render in SECTIONS:
-        render(console, data)
+        render(console=console, data=data)
 
     console.print()

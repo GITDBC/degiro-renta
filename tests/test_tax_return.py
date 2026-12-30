@@ -18,86 +18,22 @@ from decimal import Decimal
 from typing import Final
 
 # Own modules
-from degiro_renta import build_report_data, calculate_fifo, print_report
-from degiro_renta.calculation.declaration import (
-    ReturnBlock,
-    build_return_entries,
-    classify_block,
-)
+from degiro_renta.calculation.declaration import build_return_entries, classify_block
 from degiro_renta.domain.operations import Operation, OperationType
-from degiro_renta.domain.report import ReportData
-from tests.conftest import make_console, make_operation, make_statement
+from degiro_renta.domain.tax_return import ReturnBlock
+from tests.conftest import (
+    make_buy,
+    make_operation,
+    make_sell,
+    render_report,
+    report_for,
+)
 
 SHARE: Final[str] = "ES0000000031"
 SHARE_NAME: Final[str] = "Foo SA"
 FUND: Final[str] = "IE0000000031"
 FUND_NAME: Final[str] = "iShares Core Qux World UCITS ETF USD (Acc)"
 SOCIMI: Final[str] = "ES0000000041"
-
-
-def buy(day: date, isin: str, quantity: int, amount: str, fee: str = "-2") -> Operation:
-    """
-    Build a purchase in EUR with the broker's cost of the order.
-
-    Args:
-        day: Date of the purchase.
-        isin: ISIN identifier of the instrument.
-        quantity: Units bought.
-        amount: Consideration in EUR, negative, in decimal notation.
-        fee: Cost of the order in EUR, negative, in decimal notation.
-
-    Returns:
-        The purchase, named after the share or the ETF of the tests.
-    """
-
-    name = FUND_NAME if isin == FUND else SHARE_NAME
-
-    return make_operation(
-        day, OperationType.BUY, quantity, amount, isin=isin, fee=fee, product=name
-    )
-
-
-def sell(
-    day: date, isin: str, quantity: int, amount: str, fee: str = "-2"
-) -> Operation:
-    """
-    Build a sale in EUR with the broker's cost of the order.
-
-    Args:
-        day: Date of the sale.
-        isin: ISIN identifier of the instrument.
-        quantity: Units sold.
-        amount: Consideration in EUR, positive, in decimal notation.
-        fee: Cost of the order in EUR, negative, in decimal notation.
-
-    Returns:
-        The sale, named after the share or the ETF of the tests.
-    """
-
-    name = FUND_NAME if isin == FUND else SHARE_NAME
-
-    return make_operation(
-        day, OperationType.SELL, quantity, amount, isin=isin, fee=fee, product=name
-    )
-
-
-def report_for(operations: list[Operation]) -> ReportData:
-    """
-    Build the 2026 report of some operations over a statement that
-    covers the whole exercise.
-
-    Args:
-        operations: Normalized operations of the statement, oldest
-            first.
-
-    Returns:
-        The report data of the 2026 exercise.
-    """
-
-    sales, _ = calculate_fifo(operations)
-    statement = make_statement(operations=operations)
-
-    return build_report_data(sales, statement, year=2026)
 
 
 class TestTaxReturn:
@@ -117,22 +53,44 @@ class TestTaxReturn:
         """
 
         report = report_for(
-            [
-                buy(date(2026, 1, 12), SHARE, 20, "-900"),
-                buy(date(2026, 2, 3), SHARE, 20, "-850"),
-                sell(date(2026, 4, 20), SHARE, 20, "1048"),
-                sell(date(2026, 9, 8), SHARE, 20, "780"),
+            operations=[
+                buy(
+                    day=date(year=2026, month=1, day=12),
+                    isin=SHARE,
+                    quantity=20,
+                    amount="-900",
+                ),
+                buy(
+                    day=date(year=2026, month=2, day=3),
+                    isin=SHARE,
+                    quantity=20,
+                    amount="-850",
+                ),
+                sell(
+                    day=date(year=2026, month=4, day=20),
+                    isin=SHARE,
+                    quantity=20,
+                    amount="1048",
+                ),
+                sell(
+                    day=date(year=2026, month=9, day=8),
+                    isin=SHARE,
+                    quantity=20,
+                    amount="780",
+                ),
             ]
         )
 
-        entries = build_return_entries(report.sales, report.wash_sale.deferrals)
+        entries = build_return_entries(
+            sales=report.sales, deferrals=report.wash_sale.deferrals
+        )
 
         assert len(entries) == 1
         assert len(entries[0].sales) == 2
-        assert entries[0].transfer_value == Decimal("1824.00")
-        assert entries[0].acquisition_cost == Decimal("1754.00")
-        assert entries[0].result == Decimal("70.00")
-        assert entries[0].computable_loss == Decimal(0)
+        assert entries[0].transfer_value == Decimal(value="1824.00")
+        assert entries[0].acquisition_cost == Decimal(value="1754.00")
+        assert entries[0].result == Decimal(value="70.00")
+        assert entries[0].computable_loss == Decimal(value=0)
 
     def test_the_entries_add_up_to_the_gains_of_the_sales(self) -> None:
         """
@@ -148,19 +106,45 @@ class TestTaxReturn:
         """
 
         report = report_for(
-            [
-                buy(date(2026, 1, 12), SHARE, 2, "-133.33", fee="0"),
-                sell(date(2026, 3, 2), SHARE, 1, "75", fee="0"),
-                buy(date(2026, 1, 13), FUND, 7, "-250", fee="-1"),
-                sell(date(2026, 5, 4), FUND, 7, "261.37", fee="-1"),
+            operations=[
+                buy(
+                    day=date(year=2026, month=1, day=12),
+                    isin=SHARE,
+                    quantity=2,
+                    amount="-133.33",
+                    fee="0",
+                ),
+                sell(
+                    day=date(year=2026, month=3, day=2),
+                    isin=SHARE,
+                    quantity=1,
+                    amount="75",
+                    fee="0",
+                ),
+                buy(
+                    day=date(year=2026, month=1, day=13),
+                    isin=FUND,
+                    quantity=7,
+                    amount="-250",
+                    fee="-1",
+                ),
+                sell(
+                    day=date(year=2026, month=5, day=4),
+                    isin=FUND,
+                    quantity=7,
+                    amount="261.37",
+                    fee="-1",
+                ),
             ]
         )
 
-        entries = build_return_entries(report.sales, report.wash_sale.deferrals)
+        entries = build_return_entries(
+            sales=report.sales, deferrals=report.wash_sale.deferrals
+        )
 
         assert sum(entry.result for entry in entries) == report.sales_gain_loss
-        assert report.sales[0].acquisition_cost == Decimal("66.67")
-        assert report.sales[0].gain_loss == Decimal("8.33")
+        assert report.sales[0].acquisition_cost == Decimal(value="66.67")
+        assert report.sales[0].gain_loss == Decimal(value="8.33")
 
     def test_an_etf_goes_to_the_block_of_listed_funds(self) -> None:
         """
@@ -172,24 +156,49 @@ class TestTaxReturn:
         """
 
         report = report_for(
-            [
-                buy(date(2026, 1, 13), FUND, 10, "-1000"),
-                buy(date(2026, 1, 14), SHARE, 10, "-500"),
-                sell(date(2026, 6, 1), FUND, 10, "1100"),
-                sell(date(2026, 6, 2), SHARE, 10, "550"),
+            operations=[
+                buy(
+                    day=date(year=2026, month=1, day=13),
+                    isin=FUND,
+                    quantity=10,
+                    amount="-1000",
+                ),
+                buy(
+                    day=date(year=2026, month=1, day=14),
+                    isin=SHARE,
+                    quantity=10,
+                    amount="-500",
+                ),
+                sell(
+                    day=date(year=2026, month=6, day=1),
+                    isin=FUND,
+                    quantity=10,
+                    amount="1100",
+                ),
+                sell(
+                    day=date(year=2026, month=6, day=2),
+                    isin=SHARE,
+                    quantity=10,
+                    amount="550",
+                ),
             ]
         )
 
-        entries = build_return_entries(report.sales, report.wash_sale.deferrals)
+        entries = build_return_entries(
+            sales=report.sales, deferrals=report.wash_sale.deferrals
+        )
 
         assert [(entry.block, entry.isin) for entry in entries] == [
             (ReturnBlock.SHARES, SHARE),
             (ReturnBlock.LISTED_FUNDS, FUND),
         ]
-        assert classify_block("Xtrackers II EUR Overnight Rate Swap UCITS 1C") is (
-            ReturnBlock.LISTED_FUNDS
+        assert classify_block(
+            product="Xtrackers II EUR Overnight Rate Swap UCITS 1C"
+        ) is (ReturnBlock.LISTED_FUNDS)
+        assert (
+            classify_block(product="Industria de Diseno Textil SA")
+            is ReturnBlock.SHARES
         )
-        assert classify_block("Industria de Diseno Textil SA") is ReturnBlock.SHARES
 
     def test_a_deferred_loss_has_its_own_entry_with_nothing_computable(
         self,
@@ -205,21 +214,43 @@ class TestTaxReturn:
         """
 
         report = report_for(
-            [
-                buy(date(2026, 1, 12), SHARE, 30, "-1498"),
-                sell(date(2026, 2, 2), SHARE, 10, "600"),
-                sell(date(2026, 6, 1), SHARE, 10, "402"),
-                buy(date(2026, 6, 8), SHARE, 10, "-410"),
+            operations=[
+                buy(
+                    day=date(year=2026, month=1, day=12),
+                    isin=SHARE,
+                    quantity=30,
+                    amount="-1498",
+                ),
+                sell(
+                    day=date(year=2026, month=2, day=2),
+                    isin=SHARE,
+                    quantity=10,
+                    amount="600",
+                ),
+                sell(
+                    day=date(year=2026, month=6, day=1),
+                    isin=SHARE,
+                    quantity=10,
+                    amount="402",
+                ),
+                buy(
+                    day=date(year=2026, month=6, day=8),
+                    isin=SHARE,
+                    quantity=10,
+                    amount="-410",
+                ),
             ]
         )
 
-        entries = build_return_entries(report.sales, report.wash_sale.deferrals)
+        entries = build_return_entries(
+            sales=report.sales, deferrals=report.wash_sale.deferrals
+        )
 
         assert [(entry.repurchased, entry.result) for entry in entries] == [
-            (False, Decimal("98.00")),
-            (True, Decimal("-100.00")),
+            (False, Decimal(value="98.00")),
+            (True, Decimal(value="-100.00")),
         ]
-        assert entries[1].computable_loss == Decimal(0)
+        assert entries[1].computable_loss == Decimal(value=0)
 
     def test_the_report_prints_the_boxes_of_each_block(self) -> None:
         """
@@ -233,17 +264,34 @@ class TestTaxReturn:
         """
 
         report = report_for(
-            [
-                buy(date(2026, 1, 13), FUND, 10, "-1000"),
-                buy(date(2026, 1, 14), SHARE, 10, "-500"),
-                sell(date(2026, 6, 1), FUND, 10, "950"),
-                sell(date(2026, 6, 2), SHARE, 10, "550"),
+            operations=[
+                buy(
+                    day=date(year=2026, month=1, day=13),
+                    isin=FUND,
+                    quantity=10,
+                    amount="-1000",
+                ),
+                buy(
+                    day=date(year=2026, month=1, day=14),
+                    isin=SHARE,
+                    quantity=10,
+                    amount="-500",
+                ),
+                sell(
+                    day=date(year=2026, month=6, day=1),
+                    isin=FUND,
+                    quantity=10,
+                    amount="950",
+                ),
+                sell(
+                    day=date(year=2026, month=6, day=2),
+                    isin=SHARE,
+                    quantity=10,
+                    amount="550",
+                ),
             ]
         )
-        console, buf = make_console()
-
-        print_report(report, console=console)
-        out = buf.getvalue()
+        out = render_report(data=report)
 
         assert "Ventas del ejercicio · Acciones" in out
         assert "Ventas del ejercicio · ETF" in out
@@ -277,17 +325,34 @@ class TestTaxReturn:
         """
 
         report = report_for(
-            [
-                buy(date(2026, 1, 14), SHARE, 5, "-249"),
-                buy(date(2026, 2, 16), SHARE, 5, "-249"),
-                sell(date(2026, 6, 2), SHARE, 5, "276"),
-                sell(date(2026, 7, 2), SHARE, 5, "276"),
+            operations=[
+                buy(
+                    day=date(year=2026, month=1, day=14),
+                    isin=SHARE,
+                    quantity=5,
+                    amount="-249",
+                ),
+                buy(
+                    day=date(year=2026, month=2, day=16),
+                    isin=SHARE,
+                    quantity=5,
+                    amount="-249",
+                ),
+                sell(
+                    day=date(year=2026, month=6, day=2),
+                    isin=SHARE,
+                    quantity=5,
+                    amount="276",
+                ),
+                sell(
+                    day=date(year=2026, month=7, day=2),
+                    isin=SHARE,
+                    quantity=5,
+                    amount="276",
+                ),
             ]
         )
-        console, buf = make_console()
-
-        print_report(report, console=console)
-        out = buf.getvalue()
+        out = render_report(data=report)
 
         assert "548.00" in next(line for line in out.splitlines() if "│ 0328 " in line)
         assert "9.16 %" in next(
@@ -309,33 +374,31 @@ class TestTaxReturn:
 
         name = "Bar Properties SOCIMI, S.A."
         report = report_for(
-            [
+            operations=[
                 make_operation(
-                    date(2026, 1, 14),
-                    OperationType.BUY,
-                    10,
-                    "-200",
+                    day=date(year=2026, month=1, day=14),
+                    operation_type=OperationType.BUY,
+                    quantity=10,
+                    amount="-200",
                     isin=SOCIMI,
                     fee="-2",
                     product=name,
                 ),
                 make_operation(
-                    date(2026, 6, 2),
-                    OperationType.SELL,
-                    10,
-                    "230",
+                    day=date(year=2026, month=6, day=2),
+                    operation_type=OperationType.SELL,
+                    quantity=10,
+                    amount="230",
                     isin=SOCIMI,
                     fee="-2",
                     product=name,
                 ),
             ]
         )
-        console, buf = make_console()
+        out = render_report(data=report)
+        lines = out.splitlines()
 
-        print_report(report, console=console)
-        lines = buf.getvalue().splitlines()
-
-        assert classify_block(name) is ReturnBlock.SOCIMI
+        assert classify_block(product=name) is ReturnBlock.SOCIMI
         assert any("Ventas del ejercicio · SOCIMI" in line for line in lines)
         assert any("casillas 0310 a 0325" in line for line in lines)
         for box, value in [
@@ -349,3 +412,49 @@ class TestTaxReturn:
             line = next(line for line in lines if f"│ {box} " in line)
             assert value in line, (box, line)
         assert not any("│ 0327 " in line for line in lines)
+
+
+def buy(day: date, isin: str, quantity: int, amount: str, fee: str = "-2") -> Operation:
+    """
+    Build a purchase in EUR with the broker's cost of the order.
+
+    Args:
+        day: Date of the purchase.
+        isin: ISIN identifier of the instrument.
+        quantity: Units bought.
+        amount: Consideration in EUR, negative, in decimal notation.
+        fee: Cost of the order in EUR, negative, in decimal notation.
+
+    Returns:
+        The purchase, named after the share or the ETF of the tests.
+    """
+
+    name = FUND_NAME if isin == FUND else SHARE_NAME
+
+    return make_buy(
+        day=day, quantity=quantity, amount=amount, isin=isin, fee=fee, product=name
+    )
+
+
+def sell(
+    day: date, isin: str, quantity: int, amount: str, fee: str = "-2"
+) -> Operation:
+    """
+    Build a sale in EUR with the broker's cost of the order.
+
+    Args:
+        day: Date of the sale.
+        isin: ISIN identifier of the instrument.
+        quantity: Units sold.
+        amount: Consideration in EUR, positive, in decimal notation.
+        fee: Cost of the order in EUR, negative, in decimal notation.
+
+    Returns:
+        The sale, named after the share or the ETF of the tests.
+    """
+
+    name = FUND_NAME if isin == FUND else SHARE_NAME
+
+    return make_sell(
+        day=day, quantity=quantity, amount=amount, isin=isin, fee=fee, product=name
+    )

@@ -21,7 +21,13 @@ from openpyxl import Workbook
 from rich.console import Console
 
 # Own modules
-from degiro_renta import parse_account_xlsx
+from degiro_renta import (
+    build_report_data,
+    calculate_fifo,
+    parse_account_xlsx,
+    print_report,
+)
+from degiro_renta.calculation.wash_sale import detect_wash_sales
 from degiro_renta.domain.currency import CurrencyConversion
 from degiro_renta.domain.income import DividendIncome, OtherIncome
 from degiro_renta.domain.operations import (
@@ -30,7 +36,9 @@ from degiro_renta.domain.operations import (
     Sale,
     UnvaluedOperation,
 )
+from degiro_renta.domain.report import ReportData
 from degiro_renta.domain.statement import AccountStatement
+from degiro_renta.domain.wash_sale import WashSaleResult
 
 ACCOUNT_HEADER: Final[list[str | None]] = [
     "Fecha",
@@ -112,11 +120,11 @@ def write_account_xlsx(path: Path, rows: list[list[object]]) -> Path:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Estado de cuenta"
-    sheet.append(ACCOUNT_HEADER)
+    sheet.append(iterable=ACCOUNT_HEADER)
     for row in rows:
-        sheet.append(row)
+        sheet.append(iterable=row)
 
-    workbook.save(path)
+    workbook.save(filename=path)
 
     return path
 
@@ -133,19 +141,22 @@ def parse_rows(tmp_path: Path, rows: list[list[object]]) -> AccountStatement:
         The parsed statement.
     """
 
-    return parse_account_xlsx(write_account_xlsx(tmp_path / "Account.xlsx", rows))
+    return parse_account_xlsx(
+        path=write_account_xlsx(path=tmp_path / "Account.xlsx", rows=rows)
+    )
 
 
 def make_statement(  # noqa: PLR0913 - test builder
     *,
     operations: list[Operation] | None = None,
     dividends: list[DividendIncome] | None = None,
-    connectivity_fees: Decimal = Decimal(0),
-    interest_income: Decimal = Decimal(0),
-    interest_expense: Decimal = Decimal(0),
+    connectivity_fees: Decimal = Decimal(value=0),
+    interest_income: Decimal = Decimal(value=0),
+    interest_expense: Decimal = Decimal(value=0),
     other_income: tuple[OtherIncome, ...] = (),
     currency_conversions: tuple[CurrencyConversion, ...] = (),
     unvalued_operations: tuple[UnvaluedOperation, ...] = (),
+    last_date: date | None = None,
 ) -> AccountStatement:
     """
     Build an ``AccountStatement`` with only the parts a test cares
@@ -160,6 +171,8 @@ def make_statement(  # noqa: PLR0913 - test builder
         other_income: Promotions and rebates credited.
         currency_conversions: Exchanges with no trade attached.
         unvalued_operations: Trades with no euro consideration.
+        last_date: Date of the most recent row of the statement, or
+            ``None`` when the statement has no rows.
 
     Returns:
         The statement, with every unspecified concept left empty.
@@ -167,7 +180,7 @@ def make_statement(  # noqa: PLR0913 - test builder
 
     # The totals are dated on 2026-06-30, the exercise the synthetic
     # sales of the tests belong to.
-    dated = date(2026, 6, 30)
+    dated = date(year=2026, month=6, day=30)
 
     return AccountStatement(
         operations=tuple(operations) if operations is not None else (),
@@ -178,6 +191,7 @@ def make_statement(  # noqa: PLR0913 - test builder
         connectivity_entries=((dated, connectivity_fees),) if connectivity_fees else (),
         interest_entries=(((dated, interest_income),) if interest_income else ())
         + (((dated, -interest_expense),) if interest_expense else ()),
+        last_date=last_date,
     )
 
 
@@ -214,91 +228,78 @@ def make_operation(  # noqa: PLR0913 - test builder
         product=product,
         operation_type=operation_type,
         quantity=quantity,
-        amount_eur=Decimal(amount),
-        fee_eur=Decimal(fee),
+        amount_eur=Decimal(value=amount),
+        fee_eur=Decimal(value=fee),
     )
 
 
-def make(  # noqa: PLR0913 - test builder
-    operation_type: OperationType,
-    isin: str,
-    *,
+def make_buy(  # noqa: PLR0913 - test builder
+    day: date,
     quantity: int,
     amount: str,
-    fee: str,
-    day: int,
+    *,
+    isin: str = "ES0000000001",
+    fee: str = "0",
+    product: str = "TEST",
 ) -> Operation:
     """
-    Build an ``Operation`` dated 2026-01-``day`` with ``Decimal`` money.
+    Build a buy ``Operation`` with ``Decimal`` money.
 
     Args:
-        operation_type: Buy or sell.
-        isin: ISIN identifier.
+        day: Date of the operation.
         quantity: Units bought or sold.
         amount: Consideration in EUR, signed, in decimal notation.
+        isin: ISIN identifier.
         fee: Fees in EUR, in decimal notation.
-        day: Day of January 2026 the operation is dated on.
+        product: Descriptive product name.
 
     Returns:
-        The operation, with time 10:00 and product ``TEST``.
+        The buy operation, with time 10:00.
     """
 
     return make_operation(
-        date(2026, 1, day), operation_type, quantity, amount, isin=isin, fee=fee
+        day=day,
+        operation_type=OperationType.BUY,
+        quantity=quantity,
+        amount=amount,
+        isin=isin,
+        fee=fee,
+        product=product,
     )
 
 
-def make_buy(
-    isin: str, quantity: int, amount: str, fee: str, day: int = 1
+def make_sell(  # noqa: PLR0913 - test builder
+    day: date,
+    quantity: int,
+    amount: str,
+    *,
+    isin: str = "ES0000000001",
+    fee: str = "0",
+    product: str = "TEST",
 ) -> Operation:
     """
-    Build a buy ``Operation`` for tests (date 2026-01-``day``).
+    Build a sell ``Operation`` with ``Decimal`` money.
 
     Args:
-        isin: ISIN identifier.
+        day: Date of the operation.
         quantity: Units bought or sold.
         amount: Consideration in EUR, signed, in decimal notation.
-        fee: Fees in EUR, in decimal notation.
-        day: Day of January 2026 the operation is dated on.
-
-    Returns:
-        The buy operation.
-    """
-
-    return make(
-        OperationType.BUY,
-        isin,
-        quantity=quantity,
-        amount=amount,
-        fee=fee,
-        day=day,
-    )
-
-
-def make_sell(
-    isin: str, quantity: int, amount: str, fee: str, day: int = 1
-) -> Operation:
-    """
-    Build a sell ``Operation`` for tests (date 2026-01-``day``).
-
-    Args:
         isin: ISIN identifier.
-        quantity: Units bought or sold.
-        amount: Consideration in EUR, signed, in decimal notation.
         fee: Fees in EUR, in decimal notation.
-        day: Day of January 2026 the operation is dated on.
+        product: Descriptive product name.
 
     Returns:
-        The sell operation.
+        The sell operation, with time 10:00.
     """
 
-    return make(
-        OperationType.SELL,
-        isin,
+    return make_operation(
+        day=day,
+        operation_type=OperationType.SELL,
         quantity=quantity,
         amount=amount,
+        isin=isin,
         fee=fee,
-        day=day,
+        product=product,
     )
 
 
@@ -334,11 +335,11 @@ def make_sale(  # noqa: PLR0913 - test builder
         ``Sale`` with the given date, amounts and gain/loss.
     """
 
-    gain = Decimal(gain_loss)
-    cost = Decimal(acquisition_cost)
+    gain = Decimal(value=gain_loss)
+    cost = Decimal(value=acquisition_cost)
 
     return Sale(
-        date=date(year, month, day),
+        date=date(year=year, month=month, day=day),
         isin=isin,
         product=product,
         quantity=quantity,
@@ -362,12 +363,51 @@ def make_dividend(year: int, gross: str, withholding: str = "0.00") -> DividendI
     """
 
     return DividendIncome(
-        date=date(year, 7, 10),
+        date=date(year=year, month=7, day=10),
         isin="ES0000000001",
         product="PROD",
-        gross_eur=Decimal(gross),
-        withholding_eur=Decimal(withholding),
+        gross_eur=Decimal(value=gross),
+        withholding_eur=Decimal(value=withholding),
     )
+
+
+def report_for(
+    operations: list[Operation], last_date: date | None = None
+) -> ReportData:
+    """
+    Build the 2026 report of some operations, matched by FIFO.
+
+    Args:
+        operations: Normalized operations of the statement, oldest
+            first.
+        last_date: Date of the most recent row of the statement, or
+            ``None`` when the statement has no rows.
+
+    Returns:
+        The report data of the 2026 exercise.
+    """
+
+    sales, _ = calculate_fifo(operations=operations)
+    statement = make_statement(operations=operations, last_date=last_date)
+
+    return build_report_data(sales=sales, statement=statement, year=2026)
+
+
+def wash_sales_of(operations: list[Operation]) -> WashSaleResult:
+    """
+    Apply the two-month rule to some operations, matched by FIFO.
+
+    Args:
+        operations: Normalized operations of the statement, oldest
+            first.
+
+    Returns:
+        The losses deferred, released and still pending under the rule.
+    """
+
+    sales, _ = calculate_fifo(operations=operations)
+
+    return detect_wash_sales(sales=sales, operations=operations)
 
 
 def make_console() -> tuple[Console, io.StringIO]:
@@ -387,6 +427,23 @@ def make_console() -> tuple[Console, io.StringIO]:
     return console, buf
 
 
+def render_report(data: ReportData) -> str:
+    """
+    Print a report to a captured console and return its text.
+
+    Args:
+        data: Report data of the exercise.
+
+    Returns:
+        Everything the report prints, as plain text.
+    """
+
+    console, buffer = make_console()
+    print_report(data=data, console=console)
+
+    return buffer.getvalue()
+
+
 def connectivity_total(statement: AccountStatement) -> Decimal:
     """
     Add up the connectivity fees of a parsed statement.
@@ -398,7 +455,9 @@ def connectivity_total(statement: AccountStatement) -> Decimal:
         Total of the connectivity fees, positive, in EUR.
     """
 
-    return sum((amount for _, amount in statement.connectivity_entries), Decimal(0))
+    return sum(
+        (amount for _, amount in statement.connectivity_entries), start=Decimal(value=0)
+    )
 
 
 def table_rows(out: str) -> dict[str, str]:
@@ -414,7 +473,7 @@ def table_rows(out: str) -> dict[str, str]:
     """
 
     return {
-        line.split("│")[1].strip(): line.split("│")[2].strip()
+        line.split(sep="│")[1].strip(): line.split(sep="│")[2].strip()
         for line in out.splitlines()
         if line.count("│") == 3 and "Concepto" not in line
     }

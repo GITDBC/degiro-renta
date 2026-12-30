@@ -33,10 +33,10 @@ EXPECTED_BRACKETS_60K: Final[int] = 3
 EXPECTED_BRACKETS_TOP: Final[int] = 5
 
 BOE_QUOTA_AT_CUT: Final[tuple[tuple[Decimal, Decimal], ...]] = (
-    (Decimal("6000"), Decimal("570")),
-    (Decimal("50000"), Decimal("5190")),
-    (Decimal("200000"), Decimal("22440")),
-    (Decimal("300000"), Decimal("35940")),
+    (Decimal(value="6000"), Decimal(value="570")),
+    (Decimal(value="50000"), Decimal(value="5190")),
+    (Decimal(value="200000"), Decimal(value="22440")),
+    (Decimal(value="300000"), Decimal(value="35940")),
 )
 
 
@@ -47,7 +47,10 @@ class TestTax:
     when the exercise closes with a loss.
     """
 
-    @pytest.mark.parametrize("total", [Decimal(0), Decimal("-50"), Decimal("-0.01")])
+    @pytest.mark.parametrize(
+        argnames="total",
+        argvalues=[Decimal(value=0), Decimal(value="-50"), Decimal(value="-0.01")],
+    )
     def test_no_gain_returns_empty_list(self, total: Decimal) -> None:
         """
         Verify a zero or negative savings base produces an empty
@@ -60,72 +63,92 @@ class TestTax:
             None.
         """
 
-        assert calculate_irpf_quota(total) == []
+        assert calculate_irpf_quota(savings_base=total) == []
 
     @pytest.mark.parametrize(
-        ("total", "n_brackets", "expected_quota", "expected_last_bracket"),
-        [
+        argnames=("total", "n_brackets", "expected_quota", "expected_last_bracket"),
+        argvalues=[
             # exact boundary bracket 1
             pytest.param(
-                Decimal("6000"), 1, Decimal("1140.00"), None, id="boundary-bracket-1"
+                Decimal(value="6000"),
+                1,
+                Decimal(value="1140.00"),
+                None,
+                id="boundary-bracket-1",
             ),
             # barely crosses to bracket 2
             # (0.01*0.21 = 0.0021 -> quantize 0.00)
             pytest.param(
-                Decimal("6000.01"), 2, Decimal("1140.00"), None, id="crosses-bracket-2"
+                Decimal(value="6000.01"),
+                2,
+                Decimal(value="1140.00"),
+                None,
+                id="crosses-bracket-2",
             ),
             # exact boundary bracket 2
             # (6000@19 + 44000@21 = 1140 + 9240)
             pytest.param(
-                Decimal("50000"), 2, Decimal("10380.00"), None, id="boundary-bracket-2"
+                Decimal(value="50000"),
+                2,
+                Decimal(value="10380.00"),
+                None,
+                id="boundary-bracket-2",
             ),
             # exact boundary bracket 3 (+150000@23 = 34500)
             pytest.param(
-                Decimal("200000"), 3, Decimal("44880.00"), None, id="boundary-bracket-3"
+                Decimal(value="200000"),
+                3,
+                Decimal(value="44880.00"),
+                None,
+                id="boundary-bracket-3",
             ),
             # exact boundary bracket 4 (+100000@27 = 27000)
             pytest.param(
-                Decimal("300000"), 4, Decimal("71880.00"), None, id="boundary-bracket-4"
+                Decimal(value="300000"),
+                4,
+                Decimal(value="71880.00"),
+                None,
+                id="boundary-bracket-4",
             ),
             # barely crosses to bracket 5
             # (0.01*0.30 = 0.003 -> quantize 0.00)
             pytest.param(
-                Decimal("300000.01"),
+                Decimal(value="300000.01"),
                 5,
-                Decimal("71880.00"),
+                Decimal(value="71880.00"),
                 None,
                 id="crosses-bracket-5",
             ),
             # 100 EUR stays in the first bracket: 100 @ 19% = 19.00
             pytest.param(
-                Decimal("100"),
+                Decimal(value="100"),
                 1,
-                Decimal("19.00"),
-                (Decimal("0.19"), Decimal("100.00")),
+                Decimal(value="19.00"),
+                (Decimal(value="0.19"), Decimal(value="100.00")),
                 id="single-bracket-100",
             ),
             # 6000 EUR fills the first bracket without opening the
             # second
             pytest.param(
-                Decimal("6000"),
+                Decimal(value="6000"),
                 1,
-                Decimal("1140.00"),
-                (Decimal("0.19"), Decimal("6000.00")),
+                Decimal(value="1140.00"),
+                (Decimal(value="0.19"), Decimal(value="6000.00")),
                 id="first-bracket-limit-6000",
             ),
             # 6000 @ 19% = 1140 + 4000 @ 21% = 840 -> 1980
             pytest.param(
-                Decimal("10000"),
+                Decimal(value="10000"),
                 EXPECTED_BRACKETS_10K,
-                Decimal("1980.00"),
-                (Decimal("0.21"), Decimal("4000.00")),
+                Decimal(value="1980.00"),
+                (Decimal(value="0.21"), Decimal(value="4000.00")),
                 id="two-brackets-10000",
             ),
             # 6000@19 + 44000@21 + 10000@23 = 1140 + 9240 + 2300 = 12680
             pytest.param(
-                Decimal("60000"),
+                Decimal(value="60000"),
                 EXPECTED_BRACKETS_60K,
-                Decimal("12680.00"),
+                Decimal(value="12680.00"),
                 None,
                 id="three-brackets-60000",
             ),
@@ -153,7 +176,7 @@ class TestTax:
             None.
         """
 
-        breakdown = calculate_irpf_quota(total)
+        breakdown = calculate_irpf_quota(savings_base=total)
 
         assert len(breakdown) == n_brackets
         assert sum(bracket.quota for bracket in breakdown) == expected_quota
@@ -163,7 +186,9 @@ class TestTax:
             assert breakdown[-1].rate == expected_rate
             assert breakdown[-1].base == expected_base
 
-    @pytest.mark.parametrize(("base", "quota_per_scale"), BOE_QUOTA_AT_CUT)
+    @pytest.mark.parametrize(
+        argnames=("base", "quota_per_scale"), argvalues=BOE_QUOTA_AT_CUT
+    )
     def test_the_scale_is_the_state_scale_plus_the_autonomic_one(
         self, base: Decimal, quota_per_scale: Decimal
     ) -> None:
@@ -179,7 +204,7 @@ class TestTax:
             None.
         """
 
-        breakdown = calculate_irpf_quota(base)
+        breakdown = calculate_irpf_quota(savings_base=base)
 
         assert sum(bracket.quota for bracket in breakdown) == 2 * quota_per_scale
 
@@ -192,8 +217,10 @@ class TestTax:
             None.
         """
 
-        breakdown = calculate_irpf_quota(Decimal("400000"))
-        expected = 2 * Decimal("35940") + Decimal("100000") * 2 * Decimal("0.15")
+        breakdown = calculate_irpf_quota(savings_base=Decimal(value="400000"))
+        expected = 2 * Decimal(value="35940") + Decimal(value="100000") * 2 * Decimal(
+            value="0.15"
+        )
 
         assert sum(bracket.quota for bracket in breakdown) == expected
 
@@ -205,10 +232,10 @@ class TestTax:
             None.
         """
 
-        breakdown = calculate_irpf_quota(Decimal("400000"))
+        breakdown = calculate_irpf_quota(savings_base=Decimal(value="400000"))
 
         assert breakdown[-1].upper is None
-        assert breakdown[-1].rate == Decimal("0.30")
+        assert breakdown[-1].rate == Decimal(value="0.30")
 
     def test_top_bracket_quota_400000(self) -> None:
         """
@@ -219,10 +246,10 @@ class TestTax:
         """
 
         # 71,880 (first four brackets) + 100,000 @ 30% = 101,880.00.
-        breakdown = calculate_irpf_quota(Decimal("400000"))
+        breakdown = calculate_irpf_quota(savings_base=Decimal(value="400000"))
 
         assert len(breakdown) == EXPECTED_BRACKETS_TOP
-        assert sum(bracket.quota for bracket in breakdown) == Decimal("101880.00")
+        assert sum(bracket.quota for bracket in breakdown) == Decimal(value="101880.00")
 
     def test_negative_total_has_no_quota_but_shows_the_loss_as_net_return(self) -> None:
         """
@@ -238,8 +265,8 @@ class TestTax:
 
         sales = [
             make_sale(
-                2026,
-                "-50.00",
+                year=2026,
+                gain_loss="-50.00",
                 month=3,
                 day=1,
                 isin="IE0000000099",
@@ -249,10 +276,10 @@ class TestTax:
             )
         ]
 
-        report = build_report_data(sales, make_statement())
+        report = build_report_data(sales=sales, statement=make_statement())
 
         assert report.irpf_quota is None
-        assert report.net_return == Decimal("-50.00")
+        assert report.net_return == Decimal(value="-50.00")
 
     def test_a_loss_offset_by_dividends_shows_the_full_realized_loss(self) -> None:
         """
@@ -270,8 +297,8 @@ class TestTax:
 
         sales = [
             make_sale(
-                2026,
-                "-1000.00",
+                year=2026,
+                gain_loss="-1000.00",
                 month=3,
                 day=1,
                 isin="IE0000000099",
@@ -280,9 +307,9 @@ class TestTax:
                 acquisition_cost="1000.00",
             )
         ]
-        statement = make_statement(dividends=[make_dividend(2026, "100.00")])
+        statement = make_statement(dividends=[make_dividend(year=2026, gross="100.00")])
 
-        report = build_report_data(sales, statement)
+        report = build_report_data(sales=sales, statement=statement)
 
-        assert report.savings_base.total == Decimal("75.00")
-        assert report.net_return == Decimal("-914.25")
+        assert report.savings_base.total == Decimal(value="75.00")
+        assert report.net_return == Decimal(value="-914.25")

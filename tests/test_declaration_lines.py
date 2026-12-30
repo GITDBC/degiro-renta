@@ -38,20 +38,40 @@ class TestDeclarationLines:
         """
 
         ops = [
-            make_buy("ES0000000001", 10, "-100.00", "-1.00", day=1),
-            make_buy("ES0000000001", 10, "-120.00", "-1.00", day=5),
-            make_buy("ES0000000001", 10, "-140.00", "-1.00", day=9),
-            make_sell("ES0000000001", 30, "450.00", "-3.00", day=20),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=10,
+                amount="-100.00",
+                fee="-1.00",
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=5),
+                quantity=10,
+                amount="-120.00",
+                fee="-1.00",
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=9),
+                quantity=10,
+                amount="-140.00",
+                fee="-1.00",
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=20),
+                quantity=30,
+                amount="450.00",
+                fee="-3.00",
+            ),
         ]
 
-        sales, _ = calculate_fifo(ops)
+        sales, _ = calculate_fifo(operations=ops)
         matches = sales[0].matches
 
         assert len(matches) == EXPECTED_LINES
         assert [match.acquisition_date for match in matches] == [
-            date(2026, 1, 1),
-            date(2026, 1, 5),
-            date(2026, 1, 9),
+            date(year=2026, month=1, day=1),
+            date(year=2026, month=1, day=5),
+            date(year=2026, month=1, day=9),
         ]
         assert [match.quantity for match in matches] == [10, 10, 10]
 
@@ -68,17 +88,32 @@ class TestDeclarationLines:
         """
 
         ops = [
-            make_buy("ES0000000001", 10, "-100.00", "-1.00", day=1),
-            make_buy("ES0000000001", 5, "-50.00", "-1.00", day=1),
-            make_sell("ES0000000001", 15, "200.00", "-2.00", day=20),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=10,
+                amount="-100.00",
+                fee="-1.00",
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=5,
+                amount="-50.00",
+                fee="-1.00",
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=20),
+                quantity=15,
+                amount="200.00",
+                fee="-2.00",
+            ),
         ]
 
-        sales, _ = calculate_fifo(ops)
+        sales, _ = calculate_fifo(operations=ops)
         matches = sales[0].matches
 
         assert len(matches) == MERGED_LINES
         assert matches[0].quantity == 15
-        assert matches[0].acquisition_cost == Decimal("152.00")
+        assert matches[0].acquisition_cost == Decimal(value="152.00")
 
     def test_declared_lines_reconcile_with_the_sale_totals(self) -> None:
         """
@@ -94,21 +129,41 @@ class TestDeclarationLines:
         """
 
         ops = [
-            make_buy("ES0000000001", 3, "-10.00", "-0.01", day=1),
-            make_buy("ES0000000001", 3, "-10.00", "-0.01", day=2),
-            make_buy("ES0000000001", 3, "-10.00", "-0.01", day=3),
-            make_sell("ES0000000001", 9, "33.33", "-0.01", day=20),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=3,
+                amount="-10.00",
+                fee="-0.01",
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=2),
+                quantity=3,
+                amount="-10.00",
+                fee="-0.01",
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=3),
+                quantity=3,
+                amount="-10.00",
+                fee="-0.01",
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=20),
+                quantity=9,
+                amount="33.33",
+                fee="-0.01",
+            ),
         ]
 
-        sales, _ = calculate_fifo(ops)
+        sales, _ = calculate_fifo(operations=ops)
         sale = sales[0]
 
         transfer_total = sum(match.transfer_value for match in sale.matches)
         acquisition_total = sum(match.acquisition_cost for match in sale.matches)
 
         assert sum(match.quantity for match in sale.matches) == sale.quantity
-        assert abs(transfer_total - sale.transfer_value) <= Decimal("0.02")
-        assert abs(acquisition_total - sale.acquisition_cost) <= Decimal("0.02")
+        assert abs(transfer_total - sale.transfer_value) <= Decimal(value="0.02")
+        assert abs(acquisition_total - sale.acquisition_cost) <= Decimal(value="0.02")
 
     def test_line_gain_loss_is_derived_from_its_own_values(self) -> None:
         """
@@ -123,14 +178,29 @@ class TestDeclarationLines:
         """
 
         ops = [
-            make_buy("ES0000000001", 10, "-200.00", "0.00", day=1),
-            make_buy("ES0000000001", 10, "-100.00", "0.00", day=5),
-            make_sell("ES0000000001", 20, "320.00", "0.00", day=20),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=10,
+                amount="-200.00",
+                fee="0.00",
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=5),
+                quantity=10,
+                amount="-100.00",
+                fee="0.00",
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=20),
+                quantity=20,
+                amount="320.00",
+                fee="0.00",
+            ),
         ]
 
-        sales, _ = calculate_fifo(ops)
+        sales, _ = calculate_fifo(operations=ops)
         first, second = sales[0].matches
 
-        assert first.gain_loss == Decimal("-40.00")
-        assert second.gain_loss == Decimal("60.00")
-        assert sales[0].gain_loss == Decimal("20.00")
+        assert first.gain_loss == Decimal(value="-40.00")
+        assert second.gain_loss == Decimal(value="60.00")
+        assert sales[0].gain_loss == Decimal(value="20.00")

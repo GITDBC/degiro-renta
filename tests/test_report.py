@@ -12,7 +12,7 @@ from decimal import Decimal
 import pytest
 
 # Own modules
-from degiro_renta import build_report_data, print_report
+from degiro_renta import build_report_data
 from degiro_renta.domain.income import DividendIncome, OtherIncome
 from degiro_renta.domain.operations import (
     AcquisitionMatch,
@@ -23,128 +23,12 @@ from degiro_renta.domain.operations import (
 )
 from tests.conftest import (
     make_buy,
-    make_console,
     make_operation,
     make_sale,
     make_statement,
+    render_report,
     table_rows,
 )
-
-
-@pytest.fixture
-def simple_sales() -> list[Sale]:
-    """
-    Return a synthetic sale with a positive gain/loss of 50 EUR.
-
-    Returns:
-        A single sale of ten units of ``IE0000000099`` on 1 March 2026.
-    """
-
-    return [
-        make_sale(
-            2026,
-            "50.00",
-            month=3,
-            day=1,
-            isin="IE0000000099",
-            product="TEST",
-            quantity=10,
-        )
-    ]
-
-
-@pytest.fixture
-def losing_sales() -> list[Sale]:
-    """
-    Return a synthetic sale closing at a 50 EUR loss.
-
-    Returns:
-        A single sale of ten units of ``IE0000000099`` on 1 March 2026,
-        bought for 200 EUR.
-    """
-
-    return [
-        make_sale(
-            2026,
-            "-50.00",
-            month=3,
-            day=1,
-            isin="IE0000000099",
-            product="TEST",
-            quantity=10,
-            acquisition_cost="200.00",
-        )
-    ]
-
-
-def render(
-    sales: list[Sale],
-    *,
-    connectivity_fees: Decimal = Decimal(0),
-    dividends: list[DividendIncome] | None = None,
-    operations: list[Operation] | None = None,
-) -> str:
-    """
-    Build the report aggregates and render them to a string.
-
-    Args:
-        sales: Sales matched by FIFO.
-        connectivity_fees: Absolute total of connectivity fees.
-        dividends: Dividends collected during the period.
-        operations: Normalized operations of the statement.
-
-    Returns:
-        The rendered report as plain text.
-    """
-
-    console, buf = make_console()
-    print_report(
-        build_report_data(
-            sales,
-            make_statement(
-                operations=operations,
-                dividends=dividends,
-                connectivity_fees=connectivity_fees,
-            ),
-        ),
-        console=console,
-    )
-
-    return buf.getvalue()
-
-
-def box_line(out: str, box: str) -> str:
-    """
-    Find the line of the report that holds a box of the return.
-
-    Args:
-        out: Rendered report.
-        box: Number of the box, as the model writes it.
-
-    Returns:
-        The table row of that box.
-    """
-
-    return next(line for line in out.splitlines() if f"│ {box} " in line)
-
-
-def dividend_totals(out: str) -> list[str]:
-    """
-    Read the amounts of the total row of the dividends table, whose
-    columns name the boxes of the return.
-
-    Args:
-        out: Rendered report.
-
-    Returns:
-        The amounts of the total row, from the gross amount to the net.
-    """
-
-    section = out.split("Dividendos cobrados", 1)[1]
-    row = next(line for line in section.splitlines() if "TOTAL" in line)
-    cells = [cell.strip() for cell in row.split("│")[1:-1]]
-
-    return cells[3:]
 
 
 class TestReport:
@@ -167,7 +51,7 @@ class TestReport:
             None.
         """
 
-        out = render(simple_sales, connectivity_fees=Decimal("5.00"))
+        out = render(sales=simple_sales, connectivity_fees=Decimal(value="5.00"))
 
         assert "Ventas del ejercicio" in out
         assert "Resumen fiscal" in out
@@ -204,49 +88,55 @@ class TestReport:
                 sale,
                 matches=(
                     AcquisitionMatch(
-                        acquisition_date=date(2026, 1, 15),
+                        acquisition_date=date(year=2026, month=1, day=15),
                         quantity=5,
-                        acquisition_cost=Decimal("80.00"),
-                        transfer_value=Decimal("75.00"),
+                        acquisition_cost=Decimal(value="80.00"),
+                        transfer_value=Decimal(value="75.00"),
                     ),
                     AcquisitionMatch(
-                        acquisition_date=date(2026, 2, 20),
+                        acquisition_date=date(year=2026, month=2, day=20),
                         quantity=5,
-                        acquisition_cost=Decimal("20.00"),
-                        transfer_value=Decimal("75.00"),
+                        acquisition_cost=Decimal(value="20.00"),
+                        transfer_value=Decimal(value="75.00"),
                     ),
                 ),
             )
         ]
         operations = [
-            make_buy("IE0000000099", 5, "-80.00", "0.00", day=15),
-            make_operation(
-                date(2026, 2, 20),
-                OperationType.BUY,
-                5,
-                "-20.00",
+            make_buy(
+                day=date(year=2026, month=1, day=15),
+                quantity=5,
+                amount="-80.00",
                 isin="IE0000000099",
                 fee="0.00",
             ),
             make_operation(
-                date(2026, 3, 1),
-                OperationType.SELL,
-                10,
-                "150.00",
+                day=date(year=2026, month=2, day=20),
+                operation_type=OperationType.BUY,
+                quantity=5,
+                amount="-20.00",
                 isin="IE0000000099",
                 fee="0.00",
             ),
             make_operation(
-                date(2026, 3, 10),
-                OperationType.BUY,
-                5,
-                "-14.00",
+                day=date(year=2026, month=3, day=1),
+                operation_type=OperationType.SELL,
+                quantity=10,
+                amount="150.00",
+                isin="IE0000000099",
+                fee="0.00",
+            ),
+            make_operation(
+                day=date(year=2026, month=3, day=10),
+                operation_type=OperationType.BUY,
+                quantity=5,
+                amount="-14.00",
                 isin="IE0000000099",
                 fee="0.00",
             ),
         ]
 
-        out = render(detailed, operations=operations)
+        out = render(sales=detailed, operations=operations)
 
         assert "Regla de los dos meses" in out
         assert "10-03-2026" in out
@@ -277,17 +167,25 @@ class TestReport:
                 sale,
                 matches=(
                     AcquisitionMatch(
-                        acquisition_date=date(2026, 1, 15),
+                        acquisition_date=date(year=2026, month=1, day=15),
                         quantity=10,
-                        acquisition_cost=Decimal("160.00"),
-                        transfer_value=Decimal("150.00"),
+                        acquisition_cost=Decimal(value="160.00"),
+                        transfer_value=Decimal(value="150.00"),
                     ),
                 ),
             )
         ]
-        operations = [make_buy("IE0000000099", 10, "-160.00", "0.00", day=15)]
+        operations = [
+            make_buy(
+                day=date(year=2026, month=1, day=15),
+                quantity=10,
+                amount="-160.00",
+                isin="IE0000000099",
+                fee="0.00",
+            )
+        ]
 
-        out = render(detailed, operations=operations)
+        out = render(sales=detailed, operations=operations)
 
         assert "regla de los dos meses" not in out.lower()
 
@@ -313,23 +211,23 @@ class TestReport:
 
         dividends = [
             DividendIncome(
-                date=date(2026, 6, 18),
+                date=date(year=2026, month=6, day=18),
                 isin="US0000000011",
                 product="BAZ INC",
-                gross_eur=Decimal("100.00"),
-                withholding_eur=Decimal("15.00"),
+                gross_eur=Decimal(value="100.00"),
+                withholding_eur=Decimal(value="15.00"),
                 domestic=False,
             )
         ]
 
-        out = render(simple_sales, dividends=dividends)
+        out = render(sales=simple_sales, dividends=dividends)
 
         assert "Retención extranjera" in out
         assert "doble imposición" in out
         assert "Retenciones españolas (pago a cuenta)" not in out
         assert "casilla 0029" in out
         assert "casilla 0597" in out
-        assert dividend_totals(out) == ["100.00", "0.00", "15.00", "85.00"]
+        assert dividend_totals(out=out) == ["100.00", "0.00", "15.00", "85.00"]
 
     def test_interest_reaches_the_base_and_its_own_block(self) -> None:
         """
@@ -340,19 +238,16 @@ class TestReport:
             None.
         """
 
-        console, buf = make_console()
-        print_report(
-            build_report_data(
-                [],
-                make_statement(interest_income=Decimal("12.34")),
-            ),
-            console=console,
+        out = render_report(
+            data=build_report_data(
+                sales=[],
+                statement=make_statement(interest_income=Decimal(value="12.34")),
+            )
         )
-        out = buf.getvalue()
 
         assert "Intereses de la cuenta" in out
-        assert "12.34" in box_line(out, "0027")
-        assert table_rows(out)["BASE DEL AHORRO"] == "12.34"
+        assert "12.34" in box_line(out=out, box="0027")
+        assert table_rows(out=out)["BASE DEL AHORRO"] == "12.34"
 
     def test_debit_interest_only_reduces_the_net_return(self) -> None:
         """
@@ -365,16 +260,12 @@ class TestReport:
             None.
         """
 
-        console, buf = make_console()
-        print_report(
-            build_report_data(
-                [],
-                make_statement(interest_expense=Decimal("3.00")),
-            ),
-            console=console,
+        out = render_report(
+            data=build_report_data(
+                sales=[],
+                statement=make_statement(interest_expense=Decimal(value="3.00")),
+            )
         )
-
-        out = buf.getvalue()
 
         assert "Intereses deudores" in out
         assert "-3.00" in out
@@ -390,22 +281,19 @@ class TestReport:
 
         unvalued = (
             UnvaluedOperation(
-                date=date(2026, 1, 15),
+                date=date(year=2026, month=1, day=15),
                 isin="US0000000099",
                 description="Compra 10 Fake@10 USD (US0000000099)",
-                amount=Decimal("-100.00"),
+                amount=Decimal(value="-100.00"),
                 currency="USD",
             ),
         )
-        console, buf = make_console()
-        print_report(
-            build_report_data(
-                [],
-                make_statement(unvalued_operations=unvalued),
-            ),
-            console=console,
+        out = render_report(
+            data=build_report_data(
+                sales=[],
+                statement=make_statement(unvalued_operations=unvalued),
+            )
         )
-        out = buf.getvalue()
 
         assert "Operaciones excluidas por no tener contravalor en EUR" in out
         assert "US0000000099" in out
@@ -420,25 +308,22 @@ class TestReport:
 
         other = (
             OtherIncome(
-                date=date(2026, 4, 3),
+                date=date(year=2026, month=4, day=3),
                 description="Promoción DEGIRO reembolso",
-                amount_eur=Decimal("27.00"),
+                amount_eur=Decimal(value="27.00"),
             ),
         )
-        console, buf = make_console()
-        print_report(
-            build_report_data(
-                [],
-                make_statement(other_income=other),
-            ),
-            console=console,
+        out = render_report(
+            data=build_report_data(
+                sales=[],
+                statement=make_statement(other_income=other),
+            )
         )
-        out = buf.getvalue()
 
         assert "Otros importes abonados" in out
         assert "27.00" in out
         # Nothing to tax, the amount stays out of the savings base.
-        assert table_rows(out)["BASE DEL AHORRO"] == "0.00"
+        assert table_rows(out=out)["BASE DEL AHORRO"] == "0.00"
         assert "A INGRESAR" not in out
 
     def test_print_report_without_sales(self) -> None:
@@ -449,7 +334,7 @@ class TestReport:
             None.
         """
 
-        out = render([])
+        out = render(sales=[])
 
         assert "Ganancias y pérdidas patrimoniales del ejercicio" in out
         assert "0.00" in out
@@ -472,7 +357,7 @@ class TestReport:
             None.
         """
 
-        out = render(simple_sales)
+        out = render(sales=simple_sales)
 
         assert "RENTABILIDAD NETA REAL" in out
         assert "Comisiones de conectividad" not in out
@@ -496,7 +381,7 @@ class TestReport:
             None.
         """
 
-        out = render(losing_sales)
+        out = render(sales=losing_sales)
 
         assert "-50.00" in out
         assert "RENTABILIDAD NETA" in out
@@ -514,7 +399,7 @@ class TestReport:
             None.
         """
 
-        out = render([])
+        out = render(sales=[])
 
         assert "Dividendos cobrados" in out
         assert "Sin dividendos en el ejercicio." in out
@@ -541,22 +426,22 @@ class TestReport:
 
         dividends = [
             DividendIncome(
-                date=date(2026, 7, 10),
+                date=date(year=2026, month=7, day=10),
                 isin="ES0000000021",
                 product="FOO SA",
-                gross_eur=Decimal("12.00"),
-                withholding_eur=Decimal("2.28"),
+                gross_eur=Decimal(value="12.00"),
+                withholding_eur=Decimal(value="2.28"),
             )
         ]
 
-        out = render(simple_sales, dividends=dividends)
+        out = render(sales=simple_sales, dividends=dividends)
 
         assert "Dividendos cobrados" in out
         assert "FOO SA" in out
         assert "casilla 0029" in out
         assert "casilla 0597" in out
         assert "Retención extranjera" not in out
-        assert dividend_totals(out) == ["12.00", "2.28", "9.72"]
+        assert dividend_totals(out=out) == ["12.00", "2.28", "9.72"]
         assert "Casillas del modelo 100 de 2025" in out
 
         # Savings base = 50.00 gains + 12.00 dividends;
@@ -580,15 +465,15 @@ class TestReport:
 
         dividends = [
             DividendIncome(
-                date=date(2026, 7, 10),
+                date=date(year=2026, month=7, day=10),
                 isin="ES0000000021",
                 product="FOO SA",
-                gross_eur=Decimal("100.00"),
-                withholding_eur=Decimal("30.00"),
+                gross_eur=Decimal(value="100.00"),
+                withholding_eur=Decimal(value="30.00"),
             )
         ]
 
-        out = render([], dividends=dividends)
+        out = render(sales=[], dividends=dividends)
 
         assert "A DEVOLVER" in out
         assert "11.00" in out
@@ -613,18 +498,130 @@ class TestReport:
 
         dividends = [
             DividendIncome(
-                date=date(2026, 7, 10),
+                date=date(year=2026, month=7, day=10),
                 isin="ES0000000021",
                 product="FOO SA",
-                gross_eur=Decimal("100.00"),
-                withholding_eur=Decimal("19.00"),
+                gross_eur=Decimal(value="100.00"),
+                withholding_eur=Decimal(value="19.00"),
             )
         ]
 
-        out = render(losing_sales, dividends=dividends)
+        out = render(sales=losing_sales, dividends=dividends)
 
         # Losses of 50.00 may only offset 25.00 (25% of 100.00
         # dividends).
         assert "Compensación de pérdidas" in out
         assert "-25.00" in out
         assert "Saldos negativos pendientes de compensar" in out
+
+
+@pytest.fixture
+def simple_sales() -> list[Sale]:
+    """
+    Return a synthetic sale with a positive gain/loss of 50 EUR.
+
+    Returns:
+        A single sale of ten units of ``IE0000000099`` on 1 March 2026.
+    """
+
+    return [
+        make_sale(
+            year=2026,
+            gain_loss="50.00",
+            month=3,
+            day=1,
+            isin="IE0000000099",
+            product="TEST",
+            quantity=10,
+        )
+    ]
+
+
+@pytest.fixture
+def losing_sales() -> list[Sale]:
+    """
+    Return a synthetic sale closing at a 50 EUR loss.
+
+    Returns:
+        A single sale of ten units of ``IE0000000099`` on 1 March 2026,
+        bought for 200 EUR.
+    """
+
+    return [
+        make_sale(
+            year=2026,
+            gain_loss="-50.00",
+            month=3,
+            day=1,
+            isin="IE0000000099",
+            product="TEST",
+            quantity=10,
+            acquisition_cost="200.00",
+        )
+    ]
+
+
+def render(
+    sales: list[Sale],
+    *,
+    connectivity_fees: Decimal = Decimal(value=0),
+    dividends: list[DividendIncome] | None = None,
+    operations: list[Operation] | None = None,
+) -> str:
+    """
+    Build the report aggregates and render them to a string.
+
+    Args:
+        sales: Sales matched by FIFO.
+        connectivity_fees: Absolute total of connectivity fees.
+        dividends: Dividends collected during the period.
+        operations: Normalized operations of the statement.
+
+    Returns:
+        The rendered report as plain text.
+    """
+
+    return render_report(
+        data=build_report_data(
+            sales=sales,
+            statement=make_statement(
+                operations=operations,
+                dividends=dividends,
+                connectivity_fees=connectivity_fees,
+            ),
+        )
+    )
+
+
+def box_line(out: str, box: str) -> str:
+    """
+    Find the line of the report that holds a box of the return.
+
+    Args:
+        out: Rendered report.
+        box: Number of the box, as the model writes it.
+
+    Returns:
+        The table row of that box.
+    """
+
+    return next(line for line in out.splitlines() if f"│ {box} " in line)
+
+
+def dividend_totals(out: str) -> list[str]:
+    """
+    Read the amounts of the total row of the dividends table, whose
+    columns name the boxes of the return.
+
+    Args:
+        out: Rendered report.
+
+    Returns:
+        The amounts of the total row, from the gross amount to the net.
+    """
+
+    section = out.split(sep="Dividendos cobrados", maxsplit=1)[1]
+    row = next(line for line in section.splitlines() if "TOTAL" in line)
+    cells = [cell.strip() for cell in row.split(sep="│")[1:-1]]
+
+    return cells[3:]

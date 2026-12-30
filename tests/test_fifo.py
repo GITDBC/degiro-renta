@@ -7,6 +7,7 @@ Attributes:
 """
 
 # Standard libraries
+from datetime import date
 from decimal import Decimal
 from typing import Final
 
@@ -42,22 +43,40 @@ class TestFifo:
         # FIFO: 10*10.10 + 5*20.10 = 101.00 + 100.50 = 201.50 cost
         # gain_loss = 449.00 - 201.50 = 247.50
         ops = [
-            make_buy("X", 10, "-100", "-1", day=1),
-            make_buy("X", 10, "-200", "-1", day=2),
-            make_sell("X", 15, "450", "-1", day=3),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=10,
+                amount="-100",
+                isin="X",
+                fee="-1",
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=2),
+                quantity=10,
+                amount="-200",
+                isin="X",
+                fee="-1",
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=3),
+                quantity=15,
+                amount="450",
+                isin="X",
+                fee="-1",
+            ),
         ]
 
-        sales, lots = calculate_fifo(ops)
+        sales, lots = calculate_fifo(operations=ops)
 
         assert len(sales) == 1
         sale = sales[0]
-        assert sale.acquisition_cost == Decimal("201.50")
-        assert sale.transfer_value == Decimal("449.00")
-        assert sale.gain_loss == Decimal("247.50")
+        assert sale.acquisition_cost == Decimal(value="201.50")
+        assert sale.transfer_value == Decimal(value="449.00")
+        assert sale.gain_loss == Decimal(value="247.50")
         pending = list(lots["X"])
         assert len(pending) == 1
         assert pending[0].quantity == EXPECTED_PENDING_QUANTITY
-        assert pending[0].unit_cost == Decimal("20.1")
+        assert pending[0].unit_cost == Decimal(value="20.1")
 
     def test_fifo_isolated_per_isin(self) -> None:
         """
@@ -68,14 +87,20 @@ class TestFifo:
         """
 
         ops = [
-            make_buy("X", 5, "-50", "0", day=1),
-            make_buy("Y", 5, "-100", "0", day=2),
-            make_sell("X", 5, "75", "0", day=3),
+            make_buy(
+                day=date(year=2026, month=1, day=1), quantity=5, amount="-50", isin="X"
+            ),
+            make_buy(
+                day=date(year=2026, month=1, day=2), quantity=5, amount="-100", isin="Y"
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=3), quantity=5, amount="75", isin="X"
+            ),
         ]
 
-        sales, lots = calculate_fifo(ops)
+        sales, lots = calculate_fifo(operations=ops)
 
-        assert sales[0].gain_loss == Decimal("25.00")
+        assert sales[0].gain_loss == Decimal(value="25.00")
         assert len(lots["Y"]) == 1
         assert not lots["X"]
 
@@ -88,12 +113,18 @@ class TestFifo:
         """
 
         ops = [
-            make_buy("X", 5, "-50", "0", day=1),
-            make_sell("X", 10, "100", "0", day=2),
+            make_buy(
+                day=date(year=2026, month=1, day=1), quantity=5, amount="-50", isin="X"
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=2), quantity=10, amount="100", isin="X"
+            ),
         ]
 
-        with pytest.raises(ValueError, match="Faltan lotes de compra"):
-            calculate_fifo(ops)
+        with pytest.raises(
+            expected_exception=ValueError, match="Faltan lotes de compra"
+        ):
+            calculate_fifo(operations=ops)
 
     def test_fifo_sale_empties_lot_exactly(self) -> None:
         """
@@ -104,14 +135,21 @@ class TestFifo:
         """
 
         ops = [
-            make_buy("X", 10, "-100", "0", day=1),
-            make_sell("X", 10, "150", "0", day=2),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=10,
+                amount="-100",
+                isin="X",
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=2), quantity=10, amount="150", isin="X"
+            ),
         ]
 
-        sales, lots = calculate_fifo(ops)
+        sales, lots = calculate_fifo(operations=ops)
 
         assert len(sales) == 1
-        assert sales[0].gain_loss == Decimal("50.00")
+        assert sales[0].gain_loss == Decimal(value="50.00")
         assert len(lots["X"]) == 0
 
     def test_fifo_zero_quantity_raises_error(self) -> None:
@@ -124,10 +162,18 @@ class TestFifo:
 
         # A buy with quantity 0 divided by zero when computing the unit
         # cost, causing an opaque ZeroDivisionError.
-        ops = [make_buy("X", 0, "-100", "-1", day=1)]
+        ops = [
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=0,
+                amount="-100",
+                isin="X",
+                fee="-1",
+            )
+        ]
 
-        with pytest.raises(ValueError, match="cantidad cero"):
-            calculate_fifo(ops)
+        with pytest.raises(expected_exception=ValueError, match="cantidad cero"):
+            calculate_fifo(operations=ops)
 
     def test_fifo_purchase_fee_adds_to_cost(self) -> None:
         """
@@ -139,10 +185,20 @@ class TestFifo:
 
         # Buy 10 for EUR 100 + fee 1 -> unit_cost (100 + 1) / 10 =
         # 10.10.
-        sales, lots = calculate_fifo([make_buy("X", 10, "-100", "-1", day=1)])
+        sales, lots = calculate_fifo(
+            operations=[
+                make_buy(
+                    day=date(year=2026, month=1, day=1),
+                    quantity=10,
+                    amount="-100",
+                    isin="X",
+                    fee="-1",
+                )
+            ]
+        )
 
         assert sales == []
-        assert lots["X"][0].unit_cost == Decimal("10.10")
+        assert lots["X"][0].unit_cost == Decimal(value="10.10")
 
     def test_fifo_sale_fee_subtracts_from_transfer_value(self) -> None:
         """
@@ -153,13 +209,24 @@ class TestFifo:
         """
 
         ops = [
-            make_buy("X", 10, "-100", "0", day=1),
-            make_sell("X", 10, "150", "-2", day=2),
+            make_buy(
+                day=date(year=2026, month=1, day=1),
+                quantity=10,
+                amount="-100",
+                isin="X",
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=2),
+                quantity=10,
+                amount="150",
+                isin="X",
+                fee="-2",
+            ),
         ]
 
-        sales, _ = calculate_fifo(ops)
+        sales, _ = calculate_fifo(operations=ops)
 
-        assert sales[0].transfer_value == Decimal("148.00")
+        assert sales[0].transfer_value == Decimal(value="148.00")
 
     def test_fifo_single_buy_sell_with_gain(self) -> None:
         """
@@ -170,13 +237,17 @@ class TestFifo:
         """
 
         ops = [
-            make_buy("X", 5, "-50", "0", day=1),
-            make_sell("X", 5, "75", "0", day=2),
+            make_buy(
+                day=date(year=2026, month=1, day=1), quantity=5, amount="-50", isin="X"
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=2), quantity=5, amount="75", isin="X"
+            ),
         ]
 
-        sales, _ = calculate_fifo(ops)
+        sales, _ = calculate_fifo(operations=ops)
 
-        assert sales[0].gain_loss == Decimal("25.00")
+        assert sales[0].gain_loss == Decimal(value="25.00")
 
     def test_fifo_single_buy_sell_with_loss(self) -> None:
         """
@@ -187,13 +258,17 @@ class TestFifo:
         """
 
         ops = [
-            make_buy("X", 5, "-50", "0", day=1),
-            make_sell("X", 5, "30", "0", day=2),
+            make_buy(
+                day=date(year=2026, month=1, day=1), quantity=5, amount="-50", isin="X"
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=2), quantity=5, amount="30", isin="X"
+            ),
         ]
 
-        sales, _ = calculate_fifo(ops)
+        sales, _ = calculate_fifo(operations=ops)
 
-        assert sales[0].gain_loss == Decimal("-20.00")
+        assert sales[0].gain_loss == Decimal(value="-20.00")
 
     def test_fifo_quantization_only_at_sale_boundary(self) -> None:
         """
@@ -208,10 +283,14 @@ class TestFifo:
         # 3.3333... Sell 2 -> acquisition_cost = 6.6666... quantized to
         # 6.67. Rounding the unit cost first would give 2 * 3.33 = 6.66.
         ops = [
-            make_buy("X", 3, "-10", "0", day=1),
-            make_sell("X", 2, "5", "0", day=2),
+            make_buy(
+                day=date(year=2026, month=1, day=1), quantity=3, amount="-10", isin="X"
+            ),
+            make_sell(
+                day=date(year=2026, month=1, day=2), quantity=2, amount="5", isin="X"
+            ),
         ]
 
-        sales, _ = calculate_fifo(ops)
+        sales, _ = calculate_fifo(operations=ops)
 
-        assert sales[0].acquisition_cost == Decimal("6.67")
+        assert sales[0].acquisition_cost == Decimal(value="6.67")

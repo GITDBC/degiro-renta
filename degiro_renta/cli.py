@@ -1,12 +1,6 @@
 """
 Command line interface, which reads the statement, runs the
 calculation and prints the report or the list of exercises.
-
-Attributes:
-    PACKAGE_LOGGER: Name of the logger every module of the package
-        logs under.
-    STATEMENT_CATEGORY: Heading the warnings about the statement are
-        listed under.
 """
 
 # Standard libraries
@@ -16,19 +10,15 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Final
 
 # Own modules
 from degiro_renta import __version__
 from degiro_renta.calculation.fifo import calculate_fifo
 from degiro_renta.calculation.report_data import activity_years, build_report_data
+from degiro_renta.constants.report import PACKAGE_LOGGER, STATEMENT_CATEGORY
 from degiro_renta.parsing import parse_account_xlsx
 from degiro_renta.reporting import print_report
 from degiro_renta.reporting.helpers import Notice
-
-PACKAGE_LOGGER: Final[str] = "degiro_renta"
-
-STATEMENT_CATEGORY: Final[str] = "Extracto"
 
 
 class _RecordCollector(logging.Handler):
@@ -67,7 +57,7 @@ class _RecordCollector(logging.Handler):
         if record.levelno >= logging.WARNING:
             self.records.append(record)
         else:
-            logging.getLogger().handle(record)
+            logging.getLogger().handle(record=record)
 
 
 @contextmanager
@@ -82,13 +72,13 @@ def collect_notices() -> Generator[list[Notice]]:
         The notices, filled in once the block ends without error.
     """
 
-    package = logging.getLogger(PACKAGE_LOGGER)
+    package = logging.getLogger(name=PACKAGE_LOGGER)
     collector = _RecordCollector()
     notices: list[Notice] = []
     propagate = package.propagate
     failed = False
 
-    package.addHandler(collector)
+    package.addHandler(hdlr=collector)
     package.propagate = False
 
     try:
@@ -99,12 +89,12 @@ def collect_notices() -> Generator[list[Notice]]:
         raise
 
     finally:
-        package.removeHandler(collector)
+        package.removeHandler(hdlr=collector)
         package.propagate = propagate
 
         if failed:
             for record in collector.records:
-                package.handle(record)
+                package.handle(record=record)
 
     notices.extend(
         Notice(
@@ -136,14 +126,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     tax_p = sub.add_parser(
-        "tax",
+        name="tax",
         help="Calcula la base del ahorro del IRPF de un ejercicio.",
     )
+
     tax_p.add_argument(
         "account_path",
         type=Path,
         help="Ruta al XLSX de Estado de cuenta ('Account.xlsx').",
     )
+
     tax_p.add_argument(
         "--year",
         type=int,
@@ -152,9 +144,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
 
     years_p = sub.add_parser(
-        "years",
+        name="years",
         help="Lista los ejercicios con actividad en el extracto.",
     )
+
     years_p.add_argument(
         "account_path",
         type=Path,
@@ -184,11 +177,11 @@ def run_tax(args: argparse.Namespace) -> None:
     """
 
     with collect_notices() as notices:
-        statement = parse_account_xlsx(args.account_path)
-        sales, _ = calculate_fifo(statement.operations)
-        data = build_report_data(sales, statement, year=args.year)
+        statement = parse_account_xlsx(path=args.account_path)
+        sales, _ = calculate_fifo(operations=statement.operations)
+        data = build_report_data(sales=sales, statement=statement, year=args.year)
 
-    print_report(data, notices=notices)
+    print_report(data=data, notices=notices)
 
 
 def run_years(args: argparse.Namespace) -> None:
@@ -202,9 +195,9 @@ def run_years(args: argparse.Namespace) -> None:
         None.
     """
 
-    statement = parse_account_xlsx(args.account_path)
-    sales, _ = calculate_fifo(statement.operations)
-    years = activity_years(sales, statement)
+    statement = parse_account_xlsx(path=args.account_path)
+    sales, _ = calculate_fifo(operations=statement.operations)
+    years = activity_years(sales=sales, statement=statement)
 
     if not years:
         print("El extracto no tiene actividad.")
@@ -233,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     """
 
     parser = build_arg_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(args=argv)
 
     if args.command is None:
         parser.print_help()
@@ -244,9 +237,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "years":
-            run_years(args)
+            run_years(args=args)
         else:
-            run_tax(args)
+            run_tax(args=args)
 
     except KeyboardInterrupt:
         return 130

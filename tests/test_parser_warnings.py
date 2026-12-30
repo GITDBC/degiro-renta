@@ -21,52 +21,6 @@ from tests.conftest import account_row, parse_rows
 ISIN: Final[str] = "ES0000000001"
 
 
-def dividend_row(amount: str, *, day: str = "10-06-2026") -> list[object]:
-    """
-    Build the gross dividend row of a payment.
-
-    Args:
-        amount: Variation amount (column 8), written to the cell
-            unchanged.
-        day: Date of the row in ``dd-mm-yyyy`` format.
-
-    Returns:
-        Twelve cell values ready to append to a worksheet.
-    """
-
-    return account_row(
-        "Dividendo",
-        currency="EUR",
-        amount=amount,
-        isin=ISIN,
-        date_str=day,
-        time="08:00",
-    )
-
-
-def withholding_row(amount: str, *, day: str = "10-06-2026") -> list[object]:
-    """
-    Build a withholding row, or the refund of one when positive.
-
-    Args:
-        amount: Variation amount (column 8), written to the cell
-            unchanged.
-        day: Date of the row in ``dd-mm-yyyy`` format.
-
-    Returns:
-        Twelve cell values ready to append to a worksheet.
-    """
-
-    return account_row(
-        "Retención del dividendo",
-        currency="EUR",
-        amount=amount,
-        isin=ISIN,
-        date_str=day,
-        time="08:00",
-    )
-
-
 class TestParserWarnings:
     """
     Tests of the warnings the parser raises for withholdings with no
@@ -90,12 +44,16 @@ class TestParserWarnings:
         """
 
         statement = parse_rows(
-            tmp_path,
-            [dividend_row("100"), withholding_row("-19"), withholding_row("5")],
+            tmp_path=tmp_path,
+            rows=[
+                dividend_row(amount="100"),
+                withholding_row(amount="-19"),
+                withholding_row(amount="5"),
+            ],
         )
 
-        assert statement.dividends[0].gross_eur == Decimal("100")
-        assert statement.dividends[0].withholding_eur == Decimal("14")
+        assert statement.dividends[0].gross_eur == Decimal(value="100")
+        assert statement.dividends[0].withholding_eur == Decimal(value="14")
 
     def test_a_refund_on_another_day_is_warned_about(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -112,15 +70,15 @@ class TestParserWarnings:
         """
 
         rows = [
-            dividend_row("100"),
-            withholding_row("-19"),
-            withholding_row("5", day="20-06-2026"),
+            dividend_row(amount="100"),
+            withholding_row(amount="-19"),
+            withholding_row(amount="5", day="20-06-2026"),
         ]
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_rows(tmp_path, rows)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_rows(tmp_path=tmp_path, rows=rows)
 
-        assert statement.dividends[0].withholding_eur == Decimal("19")
+        assert statement.dividends[0].withholding_eur == Decimal(value="19")
         assert "sin dividendo que la acompañe" in caplog.text
         assert "20-06-2026" in caplog.text
 
@@ -138,8 +96,10 @@ class TestParserWarnings:
             None.
         """
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_rows(tmp_path, [withholding_row("-19")])
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_rows(
+                tmp_path=tmp_path, rows=[withholding_row(amount="-19")]
+            )
 
         assert statement.dividends == ()
         assert "sin dividendo que la acompañe" in caplog.text
@@ -160,9 +120,9 @@ class TestParserWarnings:
         """
 
         rows = [
-            dividend_row("100"),
+            dividend_row(amount="100"),
             account_row(
-                "Retención del dividendo",
+                description="Retención del dividendo",
                 currency="USD",
                 amount="-19",
                 isin=ISIN,
@@ -171,10 +131,10 @@ class TestParserWarnings:
             ),
         ]
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_rows(tmp_path, rows)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_rows(tmp_path=tmp_path, rows=rows)
 
-        assert statement.dividends[0].withholding_eur == Decimal("0")
+        assert statement.dividends[0].withholding_eur == Decimal(value="0")
         assert "sin dividendo que la acompañe" in caplog.text
 
     def test_a_dividend_with_its_withholding_raises_no_warning(
@@ -191,8 +151,11 @@ class TestParserWarnings:
             None.
         """
 
-        with caplog.at_level(logging.WARNING):
-            parse_rows(tmp_path, [dividend_row("100"), withholding_row("-19")])
+        with caplog.at_level(level=logging.WARNING):
+            parse_rows(
+                tmp_path=tmp_path,
+                rows=[dividend_row(amount="100"), withholding_row(amount="-19")],
+            )
 
         assert "sin dividendo que la acompañe" not in caplog.text
 
@@ -215,7 +178,7 @@ class TestParserWarnings:
 
         rows = [
             account_row(
-                "Compra 10 Old Co@10 EUR (IE0000000001)",
+                description="Compra 10 Old Co@10 EUR (IE0000000001)",
                 currency="EUR",
                 amount="-100",
                 isin="IE0000000001",
@@ -223,14 +186,14 @@ class TestParserWarnings:
                 date_str="05-01-2026",
             ),
             account_row(
-                "Venta 10 Old Co@12 EUR (IE0000000001)",
+                description="Venta 10 Old Co@12 EUR (IE0000000001)",
                 currency="EUR",
                 amount="120",
                 isin="IE0000000001",
                 date_str="01-03-2026",
             ),
             account_row(
-                "Compra 10 New Co@12 EUR (IE0000000002)",
+                description="Compra 10 New Co@12 EUR (IE0000000002)",
                 currency="EUR",
                 amount="-120",
                 isin="IE0000000002",
@@ -238,8 +201,8 @@ class TestParserWarnings:
             ),
         ]
 
-        with caplog.at_level(logging.WARNING):
-            parse_rows(tmp_path, rows)
+        with caplog.at_level(level=logging.WARNING):
+            parse_rows(tmp_path=tmp_path, rows=rows)
 
         assert "2 operación(es) sin número de orden" in caplog.text
         assert "IE0000000001" in caplog.text
@@ -262,7 +225,7 @@ class TestParserWarnings:
 
         rows = [
             account_row(
-                "Compra 10 Foo@10 EUR (ES0000000001)",
+                description="Compra 10 Foo@10 EUR (ES0000000001)",
                 currency="EUR",
                 amount="-100",
                 isin=ISIN,
@@ -270,8 +233,54 @@ class TestParserWarnings:
             )
         ]
 
-        with caplog.at_level(logging.WARNING):
-            statement = parse_rows(tmp_path, rows)
+        with caplog.at_level(level=logging.WARNING):
+            statement = parse_rows(tmp_path=tmp_path, rows=rows)
 
         assert len(statement.operations) == 1
         assert "sin número de orden" not in caplog.text
+
+
+def dividend_row(amount: str, *, day: str = "10-06-2026") -> list[object]:
+    """
+    Build the gross dividend row of a payment.
+
+    Args:
+        amount: Variation amount (column 8), written to the cell
+            unchanged.
+        day: Date of the row in ``dd-mm-yyyy`` format.
+
+    Returns:
+        Twelve cell values ready to append to a worksheet.
+    """
+
+    return account_row(
+        description="Dividendo",
+        currency="EUR",
+        amount=amount,
+        isin=ISIN,
+        date_str=day,
+        time="08:00",
+    )
+
+
+def withholding_row(amount: str, *, day: str = "10-06-2026") -> list[object]:
+    """
+    Build a withholding row, or the refund of one when positive.
+
+    Args:
+        amount: Variation amount (column 8), written to the cell
+            unchanged.
+        day: Date of the row in ``dd-mm-yyyy`` format.
+
+    Returns:
+        Twelve cell values ready to append to a worksheet.
+    """
+
+    return account_row(
+        description="Retención del dividendo",
+        currency="EUR",
+        amount=amount,
+        isin=ISIN,
+        date_str=day,
+        time="08:00",
+    )

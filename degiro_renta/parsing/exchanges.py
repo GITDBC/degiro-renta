@@ -10,13 +10,13 @@ from decimal import Decimal
 from typing import Final
 
 # Own modules
+from degiro_renta.constants.money import EUR, ZERO
+from degiro_renta.constants.statement import EXCHANGE_DESCRIPTION
 from degiro_renta.domain.currency import CurrencyConversion
-from degiro_renta.domain.money import EUR, ZERO
-from degiro_renta.parsing.descriptions import EXCHANGE_DESCRIPTION
 from degiro_renta.parsing.rows import AccountRow
 from degiro_renta.parsing.values import parse_date
 
-_LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
+_LOGGER: Final[logging.Logger] = logging.getLogger(name=__name__)
 
 
 def sum_exchange_eur_legs(rows: list[AccountRow]) -> Decimal | None:
@@ -41,10 +41,7 @@ def sum_exchange_eur_legs(rows: list[AccountRow]) -> Decimal | None:
         if EXCHANGE_DESCRIPTION in row["description"] and row["currency"] == EUR
     ]
 
-    if not legs:
-        return None
-
-    return sum(legs, ZERO)
+    return sum(legs, start=ZERO) if legs else None
 
 
 def implied_exchange_rate(rows: list[AccountRow]) -> Decimal | None:
@@ -127,7 +124,7 @@ def pair_currency_conversions(rows: list[AccountRow]) -> list[CurrencyConversion
 
         conversions.append(
             CurrencyConversion(
-                date=parse_date(day),
+                date=parse_date(text=day),
                 time=time,
                 eur_amount=eur["variation"],
                 foreign_amount=foreign["variation"],

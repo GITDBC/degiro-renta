@@ -1,31 +1,15 @@
 """
 Conversion of the cell texts of the statement into exact amounts,
 quantities and dates.
-
-Attributes:
-    THOUSANDS_SEPARATOR: Thousands separator Degiro writes quantities
-        with, in the Spanish locale of the export. ``1.081`` is 1081
-        units, not a fractional amount.
-    QUANTITY_PATTERN: Quantity of units of a buy/sell row. The
-        separated form is matched explicitly, group by group, instead
-        of accepting any run of digits and dots. A match then converts
-        exactly by removing the separators, and a quantity that is not
-        a whole number of units does not match at all. The plain
-        alternative comes second so ``1.081`` is read as one grouped
-        number rather than as the ``1`` in front of it.
 """
 
 # Standard libraries
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Final
 
 # Own modules
-from degiro_renta.domain.money import ZERO
-
-THOUSANDS_SEPARATOR: Final[str] = "."
-
-QUANTITY_PATTERN: Final[str] = r"\d{1,3}(?:\.\d{3})+|\d+"
+from degiro_renta.constants.money import ZERO
+from degiro_renta.constants.statement import THOUSANDS_SEPARATOR
 
 
 def amount_to_decimal(text: str) -> Decimal:
@@ -52,7 +36,7 @@ def amount_to_decimal(text: str) -> Decimal:
         return ZERO
 
     try:
-        return Decimal(text)
+        return Decimal(value=text)
 
     except InvalidOperation as err:
         error_message = (

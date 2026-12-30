@@ -10,7 +10,8 @@ from datetime import date
 from decimal import Decimal
 
 # Own modules
-from degiro_renta.domain.money import ZERO, to_cents
+from degiro_renta.constants.money import ZERO
+from degiro_renta.domain.money import to_cents
 from degiro_renta.domain.operations import (
     AcquisitionMatch,
     Lot,
@@ -65,7 +66,7 @@ def consume_lots(
         lot = lots_queue[0]
         used = min(remaining, lot.quantity)
         quantities[lot.date] = quantities.get(lot.date, 0) + used
-        costs[lot.date] += Decimal(used) * lot.unit_cost
+        costs[lot.date] += Decimal(value=used) * lot.unit_cost
         lot.quantity -= used
         remaining -= used
 
@@ -76,13 +77,13 @@ def consume_lots(
         AcquisitionMatch(
             acquisition_date=acquisition_date,
             quantity=used_quantity,
-            acquisition_cost=to_cents(costs[acquisition_date]),
-            transfer_value=to_cents(unit_transfer_value * used_quantity),
+            acquisition_cost=to_cents(value=costs[acquisition_date]),
+            transfer_value=to_cents(value=unit_transfer_value * used_quantity),
         )
         for acquisition_date, used_quantity in quantities.items()
     ]
 
-    return matches, sum(costs.values(), ZERO)
+    return matches, sum(costs.values(), start=ZERO)
 
 
 def calculate_fifo(
@@ -143,10 +144,10 @@ def calculate_fifo(
         # the per-date detail from consume_lots is kept rather than
         # collapsed into a single cost.
         matches, acquisition_cost = consume_lots(
-            lots[operation.isin],
-            operation.quantity,
-            transfer_value / operation.quantity,
-            f"{operation.date} {operation.isin}",
+            lots_queue=lots[operation.isin],
+            quantity=operation.quantity,
+            unit_transfer_value=transfer_value / operation.quantity,
+            label=f"{operation.date} {operation.isin}",
         )
 
         sales.append(
@@ -155,11 +156,12 @@ def calculate_fifo(
                 isin=operation.isin,
                 product=operation.product,
                 quantity=operation.quantity,
-                acquisition_cost=to_cents(acquisition_cost),
-                transfer_value=to_cents(transfer_value),
+                acquisition_cost=to_cents(value=acquisition_cost),
+                transfer_value=to_cents(value=transfer_value),
                 # The return derives the result from the two values it
                 # declares in cents, so the gain is their difference.
-                gain_loss=to_cents(transfer_value) - to_cents(acquisition_cost),
+                gain_loss=to_cents(value=transfer_value)
+                - to_cents(value=acquisition_cost),
                 matches=tuple(matches),
             )
         )

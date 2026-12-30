@@ -10,8 +10,8 @@ from decimal import Decimal
 
 # Own modules
 from degiro_renta.calculation.fifo import calculate_fifo
+from degiro_renta.constants.money import ZERO
 from degiro_renta.domain.foreign_assets import ForeignAssets
-from degiro_renta.domain.money import ZERO
 from degiro_renta.domain.statement import AccountStatement
 
 
@@ -59,9 +59,13 @@ def average_balance(
     """
 
     days = (until - since).days + 1
+
     total = sum(
-        (balance_on(entries, since + timedelta(days=offset)) for offset in range(days)),
-        ZERO,
+        (
+            balance_on(entries=entries, day=since + timedelta(days=offset))
+            for offset in range(days)
+        ),
+        start=ZERO,
     )
 
     return total / days
@@ -85,22 +89,26 @@ def build_foreign_assets(statement: AccountStatement, year: int) -> ForeignAsset
         that day, ``None`` when that day is before 1 October.
     """
 
-    year_end = date(year, 12, 31)
+    year_end = date(year=year, month=12, day=31)
     as_of = (
         year_end if statement.last_date is None else min(year_end, statement.last_date)
     )
 
     _, lots = calculate_fifo(
-        [operation for operation in statement.operations if operation.date <= as_of]
+        operations=[
+            operation for operation in statement.operations if operation.date <= as_of
+        ]
     )
     cost = sum(
         (lot.quantity * lot.unit_cost for queue in lots.values() for lot in queue),
-        ZERO,
+        start=ZERO,
     )
 
-    quarter_start = date(year, 10, 1)
+    quarter_start = date(year=year, month=10, day=1)
     average = (
-        average_balance(statement.cash_balances, quarter_start, as_of)
+        average_balance(
+            entries=statement.cash_balances, since=quarter_start, until=as_of
+        )
         if as_of >= quarter_start
         else None
     )
@@ -108,6 +116,6 @@ def build_foreign_assets(statement: AccountStatement, year: int) -> ForeignAsset
     return ForeignAssets(
         as_of=as_of,
         securities_cost=cost,
-        cash_balance=balance_on(statement.cash_balances, as_of),
+        cash_balance=balance_on(entries=statement.cash_balances, day=as_of),
         cash_average=average,
     )

@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 # Own modules
+from degiro_renta.constants.money import ZERO
 from degiro_renta.domain.currency import CurrencyGain
 from degiro_renta.domain.foreign_assets import ForeignAssets
 from degiro_renta.domain.income import DividendIncome, OtherIncome
-from degiro_renta.domain.money import ZERO
 from degiro_renta.domain.operations import Sale, UnvaluedOperation
 from degiro_renta.domain.savings import LossCarryforward, SavingsBase, TaxBracket
 from degiro_renta.domain.wash_sale import WashSaleResult

@@ -12,13 +12,18 @@ from decimal import Decimal
 import pytest
 
 # Own modules
-from degiro_renta import calculate_fifo, print_report
+from degiro_renta import calculate_fifo
 from degiro_renta.calculation.currency import calculate_currency_gains
 from degiro_renta.calculation.report_data import activity_years, build_report_data
 from degiro_renta.domain.currency import CurrencyConversion
 from degiro_renta.domain.income import DividendIncome
 from degiro_renta.domain.operations import OperationType
-from tests.conftest import make_console, make_operation, make_sale, make_statement
+from tests.conftest import (
+    make_operation,
+    make_sale,
+    make_statement,
+    render_report,
+)
 
 
 class TestFiscalYears:
@@ -39,8 +44,8 @@ class TestFiscalYears:
 
         sales = [
             make_sale(
-                2023,
-                "-1000.00",
+                year=2023,
+                gain_loss="-1000.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -49,8 +54,8 @@ class TestFiscalYears:
                 acquisition_cost="1000.00",
             ),
             make_sale(
-                2024,
-                "1500.00",
+                year=2024,
+                gain_loss="1500.00",
                 month=3,
                 day=1,
                 isin="IE0000000002",
@@ -60,10 +65,10 @@ class TestFiscalYears:
             ),
         ]
 
-        report = build_report_data(sales, make_statement(), year=2024)
+        report = build_report_data(sales=sales, statement=make_statement(), year=2024)
 
-        assert report.savings_base.prior_gains_losses_applied == Decimal("1000")
-        assert report.savings_base.total == Decimal("500")
+        assert report.savings_base.prior_gains_losses_applied == Decimal(value="1000")
+        assert report.savings_base.total == Decimal(value="500")
         assert report.loss_carryforward == ()
 
     def test_a_loss_expires_after_the_four_exercises_that_follow(self) -> None:
@@ -77,8 +82,8 @@ class TestFiscalYears:
 
         sales = [
             make_sale(
-                2020,
-                "-1000.00",
+                year=2020,
+                gain_loss="-1000.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -87,8 +92,8 @@ class TestFiscalYears:
                 acquisition_cost="1000.00",
             ),
             make_sale(
-                2025,
-                "1500.00",
+                year=2025,
+                gain_loss="1500.00",
                 month=3,
                 day=1,
                 isin="IE0000000002",
@@ -98,10 +103,10 @@ class TestFiscalYears:
             ),
         ]
 
-        report = build_report_data(sales, make_statement(), year=2025)
+        report = build_report_data(sales=sales, statement=make_statement(), year=2025)
 
-        assert report.savings_base.prior_gains_losses_applied == Decimal("0")
-        assert report.savings_base.total == Decimal("1500")
+        assert report.savings_base.prior_gains_losses_applied == Decimal(value="0")
+        assert report.savings_base.total == Decimal(value="1500")
 
     def test_an_unused_loss_is_listed_with_its_expiry(self) -> None:
         """
@@ -114,8 +119,8 @@ class TestFiscalYears:
 
         sales = [
             make_sale(
-                2023,
-                "-1000.00",
+                year=2023,
+                gain_loss="-1000.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -125,11 +130,11 @@ class TestFiscalYears:
             ),
         ]
 
-        report = build_report_data(sales, make_statement(), year=2023)
+        report = build_report_data(sales=sales, statement=make_statement(), year=2023)
 
         assert len(report.loss_carryforward) == 1
         assert report.loss_carryforward[0].origin_year == 2023
-        assert report.loss_carryforward[0].amount_eur == Decimal("1000")
+        assert report.loss_carryforward[0].amount_eur == Decimal(value="1000")
         assert report.loss_carryforward[0].expires_after == 2027
 
     def test_a_purchase_in_2026_sold_in_2028_keeps_its_cost(self) -> None:
@@ -143,29 +148,29 @@ class TestFiscalYears:
 
         operations = [
             make_operation(
-                date(2026, 3, 1),
-                OperationType.BUY,
-                10,
-                "-1000",
+                day=date(year=2026, month=3, day=1),
+                operation_type=OperationType.BUY,
+                quantity=10,
+                amount="-1000",
                 isin="IE0000000001",
                 product="A",
             ),
             make_operation(
-                date(2028, 5, 1),
-                OperationType.SELL,
-                10,
-                "1500",
+                day=date(year=2028, month=5, day=1),
+                operation_type=OperationType.SELL,
+                quantity=10,
+                amount="1500",
                 isin="IE0000000001",
                 product="A",
             ),
         ]
-        sales, _ = calculate_fifo(operations)
+        sales, _ = calculate_fifo(operations=operations)
         statement = make_statement(operations=operations)
 
-        report_2028 = build_report_data(sales, statement, year=2028)
+        report_2028 = build_report_data(sales=sales, statement=statement, year=2028)
 
-        assert report_2028.savings_base.capital_gains == Decimal("500")
-        assert report_2028.sales[0].acquisition_cost == Decimal("1000.00")
+        assert report_2028.savings_base.capital_gains == Decimal(value="500")
+        assert report_2028.sales[0].acquisition_cost == Decimal(value="1000.00")
 
     def test_the_last_exercise_with_activity_is_the_default(self) -> None:
         """
@@ -178,8 +183,8 @@ class TestFiscalYears:
 
         sales = [
             make_sale(
-                2024,
-                "100.00",
+                year=2024,
+                gain_loss="100.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -188,8 +193,8 @@ class TestFiscalYears:
                 acquisition_cost="100.00",
             ),
             make_sale(
-                2026,
-                "200.00",
+                year=2026,
+                gain_loss="200.00",
                 month=3,
                 day=1,
                 isin="IE0000000002",
@@ -199,10 +204,10 @@ class TestFiscalYears:
             ),
         ]
 
-        report = build_report_data(sales, make_statement())
+        report = build_report_data(sales=sales, statement=make_statement())
 
         assert report.year == 2026
-        assert activity_years(sales, make_statement()) == [2024, 2026]
+        assert activity_years(sales=sales, statement=make_statement()) == [2024, 2026]
 
     def test_an_exercise_without_activity_is_refused(self) -> None:
         """
@@ -214,8 +219,8 @@ class TestFiscalYears:
 
         sales = [
             make_sale(
-                2026,
-                "100.00",
+                year=2026,
+                gain_loss="100.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -225,8 +230,10 @@ class TestFiscalYears:
             ),
         ]
 
-        with pytest.raises(ValueError, match="No hay actividad en el ejercicio 2025"):
-            build_report_data(sales, make_statement(), year=2025)
+        with pytest.raises(
+            expected_exception=ValueError, match="No hay actividad en el ejercicio 2025"
+        ):
+            build_report_data(sales=sales, statement=make_statement(), year=2025)
 
     def test_a_us_dividend_is_deducted_up_to_the_treaty_cap(self) -> None:
         """
@@ -244,8 +251,8 @@ class TestFiscalYears:
 
         sales = [
             make_sale(
-                2026,
-                "1000.00",
+                year=2026,
+                gain_loss="1000.00",
                 month=3,
                 day=1,
                 isin="IE0000000001",
@@ -255,27 +262,24 @@ class TestFiscalYears:
             ),
         ]
         dividend = DividendIncome(
-            date=date(2026, 6, 1),
+            date=date(year=2026, month=6, day=1),
             isin="US0000000011",
             product="BAZ INC",
-            gross_eur=Decimal("100"),
-            withholding_eur=Decimal("30"),
+            gross_eur=Decimal(value="100"),
+            withholding_eur=Decimal(value="30"),
             domestic=False,
         )
         statement = make_statement(dividends=[dividend])
 
-        report = build_report_data(sales, statement)
+        report = build_report_data(sales=sales, statement=statement)
 
-        assert report.savings_base.total == Decimal("1100")
-        assert report.foreign_deduction == Decimal("15.00")
-        assert report.foreign_excess == Decimal("15.00")
-        assert report.foreign_unused_limit == Decimal("0.00")
+        assert report.savings_base.total == Decimal(value="1100")
+        assert report.foreign_deduction == Decimal(value="15.00")
+        assert report.foreign_excess == Decimal(value="15.00")
+        assert report.foreign_unused_limit == Decimal(value="0.00")
 
-        console, buf = make_console()
-        print_report(report, console=console)
-        box_line = next(
-            line for line in buf.getvalue().splitlines() if "│ 0588 " in line
-        )
+        out = render_report(data=report)
+        box_line = next(line for line in out.splitlines() if "│ 0588 " in line)
 
         assert "15.00" in box_line
 
@@ -290,26 +294,26 @@ class TestFiscalYears:
 
         conversions = (
             CurrencyConversion(
-                date=date(2026, 1, 10),
+                date=date(year=2026, month=1, day=10),
                 time="10:00",
-                eur_amount=Decimal("-1000"),
-                foreign_amount=Decimal("1200"),
+                eur_amount=Decimal(value="-1000"),
+                foreign_amount=Decimal(value="1200"),
                 foreign_currency="USD",
             ),
             CurrencyConversion(
-                date=date(2026, 3, 10),
+                date=date(year=2026, month=3, day=10),
                 time="10:00",
-                eur_amount=Decimal("1100"),
-                foreign_amount=Decimal("-1200"),
+                eur_amount=Decimal(value="1100"),
+                foreign_amount=Decimal(value="-1200"),
                 foreign_currency="USD",
             ),
         )
 
-        gains = calculate_currency_gains(conversions)
+        gains = calculate_currency_gains(conversions=conversions)
 
         assert len(gains) == 1
-        assert gains[0].gain_eur == Decimal("100.00")
-        assert gains[0].cost_eur == Decimal("1000.00")
+        assert gains[0].gain_eur == Decimal(value="100.00")
+        assert gains[0].cost_eur == Decimal(value="1000.00")
 
     def test_a_disposal_without_a_known_cost_is_skipped(self) -> None:
         """
@@ -322,15 +326,15 @@ class TestFiscalYears:
 
         conversions = (
             CurrencyConversion(
-                date=date(2026, 1, 10),
+                date=date(year=2026, month=1, day=10),
                 time="10:00",
-                eur_amount=Decimal("1100"),
-                foreign_amount=Decimal("-1200"),
+                eur_amount=Decimal(value="1100"),
+                foreign_amount=Decimal(value="-1200"),
                 foreign_currency="USD",
             ),
         )
 
-        assert calculate_currency_gains(conversions) == ()
+        assert calculate_currency_gains(conversions=conversions) == ()
 
     def test_a_disposal_partly_without_cost_keeps_the_gain_of_the_rest(
         self, caplog: pytest.LogCaptureFixture
@@ -350,29 +354,29 @@ class TestFiscalYears:
 
         conversions = (
             CurrencyConversion(
-                date=date(2026, 1, 10),
+                date=date(year=2026, month=1, day=10),
                 time="10:00",
-                eur_amount=Decimal("-1000"),
-                foreign_amount=Decimal("1100"),
+                eur_amount=Decimal(value="-1000"),
+                foreign_amount=Decimal(value="1100"),
                 foreign_currency="USD",
             ),
             CurrencyConversion(
-                date=date(2026, 3, 10),
+                date=date(year=2026, month=3, day=10),
                 time="10:00",
-                eur_amount=Decimal("1200"),
-                foreign_amount=Decimal("-1200"),
+                eur_amount=Decimal(value="1200"),
+                foreign_amount=Decimal(value="-1200"),
                 foreign_currency="USD",
             ),
         )
 
-        with caplog.at_level(logging.WARNING):
-            gains = calculate_currency_gains(conversions)
+        with caplog.at_level(level=logging.WARNING):
+            gains = calculate_currency_gains(conversions=conversions)
 
         assert len(gains) == 1
-        assert gains[0].units == Decimal("1100")
-        assert gains[0].proceeds_eur == Decimal("1100.00")
-        assert gains[0].cost_eur == Decimal("1000.00")
-        assert gains[0].gain_eur == Decimal("100.00")
+        assert gains[0].units == Decimal(value="1100")
+        assert gains[0].proceeds_eur == Decimal(value="1100.00")
+        assert gains[0].cost_eur == Decimal(value="1000.00")
+        assert gains[0].gain_eur == Decimal(value="100.00")
         assert "100 unidades no tienen coste de compra" in caplog.text
 
     def test_later_disposals_take_the_lots_left_after_a_partial_one(self) -> None:
@@ -387,39 +391,42 @@ class TestFiscalYears:
 
         conversions = (
             CurrencyConversion(
-                date=date(2026, 1, 10),
+                date=date(year=2026, month=1, day=10),
                 time="10:00",
-                eur_amount=Decimal("-500"),
-                foreign_amount=Decimal("600"),
+                eur_amount=Decimal(value="-500"),
+                foreign_amount=Decimal(value="600"),
                 foreign_currency="USD",
             ),
             CurrencyConversion(
-                date=date(2026, 2, 10),
+                date=date(year=2026, month=2, day=10),
                 time="10:00",
-                eur_amount=Decimal("700"),
-                foreign_amount=Decimal("-700"),
+                eur_amount=Decimal(value="700"),
+                foreign_amount=Decimal(value="-700"),
                 foreign_currency="USD",
             ),
             CurrencyConversion(
-                date=date(2026, 3, 10),
+                date=date(year=2026, month=3, day=10),
                 time="10:00",
-                eur_amount=Decimal("-800"),
-                foreign_amount=Decimal("1000"),
+                eur_amount=Decimal(value="-800"),
+                foreign_amount=Decimal(value="1000"),
                 foreign_currency="USD",
             ),
             CurrencyConversion(
-                date=date(2026, 4, 10),
+                date=date(year=2026, month=4, day=10),
                 time="10:00",
-                eur_amount=Decimal("900"),
-                foreign_amount=Decimal("-1000"),
+                eur_amount=Decimal(value="900"),
+                foreign_amount=Decimal(value="-1000"),
                 foreign_currency="USD",
             ),
         )
 
-        gains = calculate_currency_gains(conversions)
+        gains = calculate_currency_gains(conversions=conversions)
 
-        assert [gain.units for gain in gains] == [Decimal("600"), Decimal("1000")]
+        assert [gain.units for gain in gains] == [
+            Decimal(value="600"),
+            Decimal(value="1000"),
+        ]
         assert [gain.gain_eur for gain in gains] == [
-            Decimal("100.00"),
-            Decimal("100.00"),
+            Decimal(value="100.00"),
+            Decimal(value="100.00"),
         ]
