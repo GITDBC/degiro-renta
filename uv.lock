@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.13.*"
 
 [[package]]
@@ -96,8 +96,9 @@ wheels = [
 
 [[package]]
 name = "degiro-renta"
-version = "0.4.0"
+version = "0.4.1"
 source = { editable = "." }
+default-groups = "all"
 dependencies = [
     { name = "fastexcel" },
     { name = "polars" },
